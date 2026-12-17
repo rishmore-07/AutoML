@@ -1,0 +1,22 @@
+# Architecture decisions
+
+Owner instruction dated 2026-12-17 approved Architecture v1.1 and the OCI preference. These amendments apply to the current implementation design. [Original handoff](PROJECT_SPEC.md) is preserved verbatim. “Approved” describes a design decision. Deployment and benchmark verification have their own gates.
+
+| Decision | Status | Consequence and evidence needed |
+|---|---|---|
+| D01 Tabular classification and regression with CPU-first custom orchestration | Approved | Validate split and pipeline correctness and benchmark eligible algorithms. XGBoost optional |
+| D02 Real public workflow with zero mandatory paid runtime spend | Confirmed constraint | Publish only a verified hosted envelope. No paid tier activation without approval |
+| D03 Development assistant tooling | Owner approved earlier | Development tooling stays outside runtime requirements |
+| D04 Manual ML flow and optional LangGraph/LLM integration | Approved | Human approvals bind actions. Test provider outage and replay |
+| D05 DuckDB, NumPy, Pandas and Parquet | Approved | Measure ingestion, profile, training and spill separately |
+| D06 Modular monolith with API and worker roles and PostgreSQL-only durable queue | Approved | Replaces the original Redis/Celery approach. Verify slots, expiry, fencing, cancellation and restart |
+| D07 Cloud-independent adapters and dual-architecture images | Approved | CI build and native ARM64 smoke and model reload required |
+| D08 Identity and tenant enforcement before real public uploads | Approved | Verify Supabase Auth OAuth with a new external user and confirm any email path |
+| D09 Lightweight, Standard and Large profiles, one global training job | Approved profile design. Capacity unverified | Standard and Large remain private pending real benchmarks and release approval |
+| D10 OCI Always Free A1 Flex on Ubuntu, target 2 OCPUs and 12 GB. Vercel and Supabase supporting candidates | Approved preference. Account, billing, provisioning and workload unverified | Early 4.1 feasibility. Fallback order AWS credit-eligible EC2, reduced Render, local Compose |
+| D11 Python 3.12, Node.js 24 LTS and PostgreSQL 17 | Proposed version baselines | Inspect what is installed. Pin compatible versions after architecture-specific verification |
+| D12 SQLAlchemy/Alembic, versioned API and project scopes | Approved stack and documented contract | Validate generated OpenAPI, migrations, singular ownership and project routes |
+| D13 PostgreSQL experiment history and registry, optional MLflow, Evidently in-app | Approved | Verify optional export isolation and bounded monitoring |
+| D14 Oracle feasibility ahead of feature expansion | Approved checkpoint | Run immediately after initial pipelines and durable worker. Provisioning requires a separate approval |
+
+[Architecture](ARCHITECTURE.md) · [Deployment](DEPLOYMENT.md) · [Project status](PROJECT_STATUS.md)

@@ -1,0 +1,27 @@
+# Secrets and local state
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+.next/
+coverage/
+htmlcov/
+*.log
+*.db
+*.sqlite*
+/data/
+/artifacts/
+/mlruns/
+*.joblib
+*.pkl
+.DS_Store
