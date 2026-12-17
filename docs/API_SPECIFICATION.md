@@ -2,6 +2,20 @@
 
 Application API prefix is `/api/v1`. Use `/health` for liveness and `/ready` for dependency readiness outside that prefix. Supabase handles auth callbacks and identity flows. Validate JWTs and ownership in FastAPI. FastAPI generates OpenAPI from Pydantic contracts.
 
+## Implemented in Phase 0.6
+
+| Method and path | Contract |
+|---|---|
+| GET `/` | Application name, API version and documentation URL when enabled |
+| GET `/health` | `200` liveness with no external dependencies |
+| GET `/ready` | `200` after app startup, `503` while not ready. The application lifecycle is the only configured check at this checkpoint |
+| GET `/api/v1/system/info` | Application name, release version, API version, environment and enabled capabilities |
+| GET `/docs`, `/openapi.json` | API documentation and schema in development and test |
+
+Responses carry `X-Request-ID`. JSON errors put the matching ID in `error.request_id`, with `code` and `message`. Validation errors may include `error.details` with the validation source and type. The server preserves HTTP exception headers and returns a generic `500` for unexpected errors. See the [backend guide](../backend/README.md) for examples and local configuration.
+
+## Planned application endpoints
+
 In the table, `P` means `/api/v1/projects/{project_id}`. JSON is the default. Uploads use a bounded multipart stream initially. A later provider-supported resumable upload reserves an authorised private object and verifies the completed object server-side.
 
 | Method and path | Contract |

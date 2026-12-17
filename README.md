@@ -28,3 +28,7 @@ The Next.js frontend lives in `frontend/` (`Next.js 16.5.3`, `React 19.3.1`, Typ
   - Type check: `npx tsc --noEmit`
   - Production build: `npm run build`
 - **Implemented routes:** `/` (landing page) and `/dashboard` (minimal workspace shell with empty project state). FastAPI integration, auth, datasets, experiments, and serving remain pending in upcoming phases.
+
+## Backend setup (Phase 0.6)
+
+The [backend guide](backend/README.md) covers Docker-based setup, environment configuration, and tests. The Python 3.12 API serves `/`, `/health`, `/ready`, and `/api/v1/system/info`. Start the container with `APP_ENV=development` for `/docs` and `/openapi.json`. Readiness checks application startup. PostgreSQL connectivity and the frontend connection are later checkpoints.

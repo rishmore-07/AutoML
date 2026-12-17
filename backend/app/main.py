@@ -1,0 +1,64 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
+from starlette.middleware.cors import CORSMiddleware
+
+from app.api.v1.endpoints.system import probes
+from app.api.v1.router import router as v1_router
+from app.core.config import Settings
+from app.core.exceptions import (
+    UnexpectedErrorMiddleware,
+    handle_http_error,
+    handle_validation_error,
+)
+from app.core.logging import REQUEST_ID_HEADER, RequestContextMiddleware, configure_logging, logger
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    settings: Settings = application.state.settings
+    configure_logging(settings.log_level or ("DEBUG" if settings.debug else "INFO"))
+    application.state.ready = True
+    logger.info("application.started")
+    try:
+        yield
+    finally:
+        application.state.ready = False
+        logger.info("application.stopped")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings if settings is not None else Settings()
+    application = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description="System endpoints for the AutoML Studio API.",
+        lifespan=lifespan,
+        docs_url="/docs" if settings.docs_enabled else None,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
+        redoc_url=None,
+    )
+    application.state.settings = settings
+    application.state.ready = False
+    application.include_router(probes)
+    application.include_router(v1_router, prefix=settings.api_v1_prefix)
+    application.add_exception_handler(HTTPException, handle_http_error)
+    application.add_exception_handler(RequestValidationError, handle_validation_error)
+
+    # Request IDs cover preflight responses, and CORS headers cover handled server errors.
+    application.add_middleware(UnexpectedErrorMiddleware)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.allowed_origins,
+        allow_methods=["GET"],
+        allow_headers=[REQUEST_ID_HEADER],
+        expose_headers=[REQUEST_ID_HEADER],
+    )
+    application.add_middleware(RequestContextMiddleware)
+    return application
+
+
+app = create_app()

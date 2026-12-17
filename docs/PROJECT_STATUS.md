@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 and Phase 0.1–0.5 are implemented/verified as of 2026-12-18 (`feat/frontend-foundation` branch). The Next.js frontend foundation (`/` and `/dashboard`) is scaffolded and builds cleanly; FastAPI backend, PostgreSQL persistence, ML engine, and cloud provisioning remain pending upcoming phases. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 is approved and checkpoints 0.1–0.6 have been verified as of 2026-12-18. The Next.js frontend builds cleanly. The FastAPI foundation has passed local Docker verification on `feat/backend-foundation`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
 
 | Checkpoint | State |
 |---|---|
@@ -9,15 +9,17 @@ Architecture v1.1 and Phase 0.1–0.5 are implemented/verified as of 2026-12-18 
 | Phase 0.2 | Verified complete (2026-12-17). Docker Desktop WSL2 engine (`linux/x86_64`), `postgres:17` (`17.12`), `python:3.12-slim` (`3.12.16`), Node `v24.18.0`, npm `11.16.0`, Git `2.55.0.windows.2`, WSL `2.7.3.0`, and native Python `3.13.14` verified |
 | Phase 0.3 & 0.4 | Completed on `main` (`d6bd75b`, local commit; not pushed). Existing repo (`automl-studio/.git`) and `origin` (`https://github.com/rishmore-07/AutoML.git`) reused; top-level directories, `.gitignore`, `.gitattributes`, `.editorconfig`, and `DEVELOPMENT_GUIDELINES.md` configured |
 | Phase 0.5 | Implemented on `feat/frontend-foundation` (2026-12-18). Next.js `16.5.3` (`react@19.3.1`, TypeScript strict, Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`), `/` landing page, `/dashboard` workspace shell, error/loading/404 boundaries, `.env.example`, and typed `src/config/env.ts` + `src/types/api.ts`. `npm run lint`, `tsc --noEmit`, `npm run build`, and `next dev` startup verified; live Chrome DevTools inspection blocked (`DevToolsActivePort` `ENOENT`) |
-| Phase 0.6–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 0.6 | Verified locally. Runtime and test images built, Ruff checks passed, 23 tests passed, and live API and documentation requests passed |
+| Phase 0.7 | Ready for separate approval. Frontend and backend integration is pending |
+| Phase 0.8–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
-The intended root is `C:/Users/Nikita More/OneDrive/Desktop/AutoML/automl-studio`. The OneDrive environment variable and Windows Desktop known folder confirm it is inside OneDrive. The root contains `README.md`, `AGENTS.md`, `.gitignore` and `docs/`. Both Git root and status commands exited 128 because there is no repository. The workspace remains in its current location. Use a nonsynced virtual environment, scratch, data and artifact directory. Keep the PostgreSQL volume managed by Docker and check local availability of build inputs before builds. If frontend dependency churn causes sync issues, agree on an alternate workspace before moving it.
+The active Git checkout is `C:/Users/Nikita More/OneDrive/Desktop/AutoML/automl-studio`. Phase 0.6 branched from the frontend foundation commit `423463a` in that checkout. Keep large scratch, data and artifacts outside synced locations, and use Docker-managed PostgreSQL volumes when persistence is introduced.
 
 `PROJECT_SPEC.md` SHA-256 before and after the documentation changes was `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`. [Original handoff](PROJECT_SPEC.md)
 
-## Actual environment
+## Phase 0.1 environment snapshot
 
 | Area | Result |
 |---|---|
@@ -34,7 +36,7 @@ The intended root is `C:/Users/Nikita More/OneDrive/Desktop/AutoML/automl-studio
 
 The restricted shell denied CIM and service inspection and returned `Wsl/E_ACCESSDENIED` for WSL status and distribution listing. An authorised read-only retry obtained the hardware, service, listener and WSL results. Version probes for the available Python, pip, Node, npm, Git, Docker CLI, Compose, WSL and VS Code exited 0. Windows physical RAM and CPU were verified with CIM and local native queries. Available memory is a snapshot. No tools or settings changed during inspection.
 
-## Phase 0.2 plan pending approval
+## Phase 0.2 planning record
 
 1. Reuse current Node, npm, Git, VS Code, WSL and Docker Desktop. Re-run `node --version`, `npm.cmd --version`, `git --version`, `wsl --version` and `wsl --list --verbose` from a shell with normal access. Keep PowerShell policy unchanged.
 2. Start the existing Docker Desktop in WSL2 Linux mode after approval. Verify `docker version`, `docker compose version` and `docker info --format '{{.OSType}}/{{.Architecture}}'`. If the engine still fails, diagnose the startup error and WSL status. Change configuration only for a demonstrated dependency and with approval. Recheck available RAM before Docker workloads.
@@ -54,4 +56,12 @@ The restricted shell denied CIM and service inspection and returned `Wsl/E_ACCES
 - **Known limitation / unverified check:** Live browser rendering/screenshots via `chrome_devtools` could not run because Chrome remote debugging was unavailable (`DevToolsActivePort` `ENOENT`). Manual browser check or enabling Chrome remote debugging is needed to visually inspect 390 px / 768 px / 1440 px viewports and runtime theme switching.
 - **Next checkpoint:** Phase 0.6 — FastAPI backend foundation and `/health` endpoint.
 
-Cloud account eligibility, billing settings, capacity and workload feasibility remain unverified. No backend containers were built, no benchmarks ran, and there is no live deployed application. Native ARM64 dependency resolution and artifact-reload validation are pending. [Roadmap](DEVELOPMENT_ROADMAP.md), [deployment](DEPLOYMENT.md)
+## Phase 0.6 verification (2026-12-18)
+
+- **Prerequisites:** Verified the active Git root and the 0.3–0.5 commits, rebuilt the frontend with `npm.cmd run build` (exit 0), queried Docker's Linux AMD64 engine, and ran Python 3.12.16 from the cached base image.
+- **Backend builds and automated checks:** Runtime and test Docker targets built (exit 0). Ruff lint and formatting checks passed (exit 0, 15 Python files). Pytest passed **23 tests** in 0.30 seconds on Python 3.12.16. `pip check` passed during both builds. The [backend guide](../backend/README.md) records exact dependency pins and local commands.
+- **Live smoke:** Bound to `127.0.0.1:8000`. IPv4 curl returned `200` for `/`, `/health`, `/ready`, `/api/v1/system/info`, `/docs` and `/openapi.json`, and the expected JSON `404` for a missing route. Each request carried the expected request ID. Container health was `healthy`, the process used UID/GID `10001`, and the runtime application directory contained only `app` and the runtime lock. Logs recorded expected paths and timings with no startup errors. The first PowerShell HTTP probe did not reach the running API. IPv4 curl succeeded. The smoke container was removed.
+- **Resource and ARM64 evidence:** One idle Docker snapshot was **37.59 MiB** memory and **0.24%** CPU. Both platforms were present in the pinned Python image index. Hash-checked download of all 25 locked wheels for Linux ARM64 succeeded. Runtime execution was AMD64 only.
+- **Handoff:** Readiness checks the application lifecycle. PostgreSQL and frontend integration remain later checkpoints. `PROJECT_SPEC.md` retained SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`. Phase 0.7 awaits owner approval.
+
+Cloud account eligibility, billing settings, capacity and workload feasibility remain unverified. Native ARM64 execution and artifact-reload validation are pending. [Roadmap](DEVELOPMENT_ROADMAP.md), [deployment](DEPLOYMENT.md)
