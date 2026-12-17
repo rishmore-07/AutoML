@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, FolderKanban, Plus, Server, ShieldCheck } from "lucide-react";
+import { ArrowLeft, FolderKanban, Plus, ShieldCheck } from "lucide-react";
 import { AppHeader } from "@/components/layout/app-header";
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
+import { SystemStatus } from "@/components/system/system-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,13 +15,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { publicEnv } from "@/config/env";
 import { SITE_CONFIG } from "@/config/site";
 
 export const metadata: Metadata = {
   title: "Workspace Overview",
   description:
-    "AutoML Studio workspace shell (Phase 0.5 frontend foundation).",
+    "AutoML Studio workspace overview and live system status.",
 };
 
 export default function DashboardPage() {
@@ -44,18 +44,18 @@ export default function DashboardPage() {
               </Badge>
             }
             actions={
-              <Button type="button" size="sm" disabled title="Available after Phase 0.6–2 API and DB integration">
+              <Button type="button" size="sm" disabled title="Project creation is planned for Phase 2">
                 <Plus className="size-3.5" aria-hidden="true" />
                 New Project (Phase 2)
               </Button>
             }
           />
 
-          {/* Honest runtime configuration status (no fake metrics or data) */}
           <section
             aria-label="Workspace runtime status"
-            className="grid grid-cols-1 gap-4 md:grid-cols-3"
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2"
           >
+            <SystemStatus />
             <Card>
               <CardHeader className="pb-2">
                 <div className="flex items-center justify-between gap-2">
@@ -69,31 +69,7 @@ export default function DashboardPage() {
                 <CardTitle className="text-base">Next.js App Router</CardTitle>
               </CardHeader>
               <CardContent className="text-xs leading-relaxed text-muted-foreground">
-                Theme system, responsive navigation, and typed configuration are
-                operational in Phase 0.5.
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between gap-2">
-                  <CardDescription className="font-mono text-xs uppercase">
-                    Backend Target
-                  </CardDescription>
-                  <Badge variant="secondary" className="font-mono text-[10px]">
-                    Phase 0.6
-                  </Badge>
-                </div>
-                <CardTitle className="flex items-center gap-1.5 text-base">
-                  <Server className="size-4 text-muted-foreground" aria-hidden="true" />
-                  FastAPI Not Connected
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-1 text-xs text-muted-foreground">
-                <p>Configured endpoint:</p>
-                <code className="block truncate rounded bg-muted px-2 py-1 font-mono text-[11px] text-foreground">
-                  {publicEnv.apiBaseUrl}
-                </code>
+                Theme system, responsive navigation, and typed configuration are active.
               </CardContent>
             </Card>
 
@@ -127,8 +103,7 @@ export default function DashboardPage() {
             <EmptyState
               icon={<FolderKanban className="size-5" />}
               title="No projects available yet"
-              description="Projects, dataset uploads, training leaderboards, and deployments are intentionally inactive in Phase 0.5 until the FastAPI backend and PostgreSQL persistence layers are implemented."
-              note="Next checkpoint: Phase 0.6 — FastAPI backend scaffold and /health endpoint."
+              description="Project creation and dataset uploads will be available after persistence and project access are implemented."
               actions={
                 <>
                   <Button asChild variant="outline" size="sm">

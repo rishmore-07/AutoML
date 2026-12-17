@@ -1,6 +1,6 @@
 /**
  * Shared TypeScript contracts aligned with docs/API_SPECIFICATION.md (v1.1).
- * Runtime API integration will be implemented in Phase 0.6+.
+ * System endpoint contracts verified against the live v1 OpenAPI schema.
  */
 
 export type ResourceProfile = "lightweight" | "standard" | "large";
@@ -17,15 +17,46 @@ export interface ApiErrorDetail {
   readonly code: string;
   readonly message: string;
   readonly request_id: string;
+  readonly details?: readonly ValidationErrorDetail[] | null;
+}
+
+export interface ValidationErrorDetail {
+  readonly source: string;
+  readonly type: string;
 }
 
 export interface ApiErrorEnvelope {
   readonly error: ApiErrorDetail;
 }
 
+export interface ApiResponse<T> {
+  readonly data: T;
+  readonly status: number;
+  readonly requestId?: string;
+}
+
+export interface ApplicationInfo {
+  readonly name: string;
+  readonly api_version: "v1";
+  readonly documentation_url: string | null;
+}
+
 export interface HealthCheckResponse {
-  readonly status: "ok" | "degraded";
-  readonly service?: string;
+  readonly status: "healthy";
+  readonly service: "automl-studio-api";
+}
+
+export interface ReadinessResponse {
+  readonly status: "ready";
+  readonly checks: Readonly<Record<string, "ready"> & { application: "ready" }>;
+}
+
+export interface SystemInfoResponse {
+  readonly name: string;
+  readonly version: string;
+  readonly api_version: "v1";
+  readonly environment: "development" | "test" | "staging" | "production";
+  readonly capabilities: readonly string[];
 }
 
 export interface ProjectSummary {

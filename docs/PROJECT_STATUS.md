@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 is approved and checkpoints 0.1–0.6 have been verified as of 2026-12-18. The Next.js frontend builds cleanly. The FastAPI foundation has passed local Docker verification on `feat/backend-foundation`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 is approved and checkpoints 0.1–0.7 have been verified as of 2026-12-18. The Next.js dashboard reads live FastAPI system status on `feat/frontend-backend-integration`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
 
 | Checkpoint | State |
 |---|---|
@@ -10,8 +10,9 @@ Architecture v1.1 is approved and checkpoints 0.1–0.6 have been verified as of
 | Phase 0.3 & 0.4 | Completed on `main` (`d6bd75b`, local commit; not pushed). Existing repo (`automl-studio/.git`) and `origin` (`https://github.com/rishmore-07/AutoML.git`) reused; top-level directories, `.gitignore`, `.gitattributes`, `.editorconfig`, and `DEVELOPMENT_GUIDELINES.md` configured |
 | Phase 0.5 | Implemented on `feat/frontend-foundation` (2026-12-18). Next.js `16.5.3` (`react@19.3.1`, TypeScript strict, Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`), `/` landing page, `/dashboard` workspace shell, error/loading/404 boundaries, `.env.example`, and typed `src/config/env.ts` + `src/types/api.ts`. `npm run lint`, `tsc --noEmit`, `npm run build`, and `next dev` startup verified; live Chrome DevTools inspection blocked (`DevToolsActivePort` `ENOENT`) |
 | Phase 0.6 | Verified locally. Runtime and test images built, Ruff checks passed, 23 tests passed, and live API and documentation requests passed |
-| Phase 0.7 | Ready for separate approval. Frontend and backend integration is pending |
-| Phase 0.8–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 0.7 | Verified. Dashboard fetches real FastAPI status. Browser outage, recovery and CORS checks passed |
+| Phase 0.8 | Ready for separate approval. PostgreSQL and Alembic integration is pending |
+| Phase 0.9–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -65,3 +66,12 @@ The restricted shell denied CIM and service inspection and returned `Wsl/E_ACCES
 - **Handoff:** Readiness checks the application lifecycle. PostgreSQL and frontend integration remain later checkpoints. `PROJECT_SPEC.md` retained SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`. Phase 0.7 awaits owner approval.
 
 Cloud account eligibility, billing settings, capacity and workload feasibility remain unverified. Native ARM64 execution and artifact-reload validation are pending. [Roadmap](DEVELOPMENT_ROADMAP.md), [deployment](DEPLOYMENT.md)
+
+## Phase 0.7 verification (2026-12-18)
+
+- **Repository and prerequisites:** Both `423463a` (frontend) and `77c0906` (backend) are ancestors of the integration branch in the active OneDrive checkout. Node `24.18.0`, npm `11.16.0`, Docker `linux/x86_64`, both backend Docker builds, and the frontend baseline build were verified. The already-running Next.js process for this checkout on port 3000 served the updated dashboard. The project API used the free IPv4 port 8000.
+- **Connectivity:** `localhost` resolved to `::1` and `127.0.0.1`. Docker published `127.0.0.1:8000`. Curl and Node Fetch returned `200` against `localhost` and IPv4. Direct IPv6 was refused. PowerShell timed out against `localhost` both with its default proxy behavior and `-NoProxy`, and worked at `127.0.0.1` with `-NoProxy`. The checks establish a reliable IPv4 URL. The earlier PowerShell failure may have other contributing factors.
+- **Integration:** The browser at `http://localhost:3000/dashboard` uses native Fetch against `http://127.0.0.1:8000`. Each request has a five-second timeout. Checks run at mount and on manual refresh and are cancelled when the dashboard unmounts. The frontend validates the live API response shapes, distinguishes HTTP, network, timeout and payload errors, and shows any backend request ID.
+- **Live browser:** Chrome returned `200` from `/`, `/health`, `/ready` and `/api/v1/system/info` on initial load and after restart. Refresh while FastAPI was stopped showed Unavailable and preserved the last successful check. The page remained usable and recovery restored Connected. No unhandled browser exceptions occurred. The allowed preflight returned `200` and the browser read `X-Request-ID`. A request from `http://127.0.0.1:3000` was blocked by CORS. The smoke container was removed.
+- **Checks:** Frontend lint, `tsc --noEmit`, 12 Node tests and the production build exited `0`. Backend Ruff lint and formatting passed, and all 23 pytest tests passed. PostgreSQL has no readiness check yet. See the [frontend guide](../frontend/README.md) for startup and test commands.
+- **Integrity:** `docs/UI_UX_DESIGN.md` retained its pre-existing unstaged content. `PROJECT_SPEC.md` retained SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`.

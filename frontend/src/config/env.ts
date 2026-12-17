@@ -1,25 +1,30 @@
 /**
- * Public frontend runtime configuration.
+ * Public frontend configuration. Next.js embeds this value at build time.
  * Only NEXT_PUBLIC_* variables are exposed to browser bundles.
  */
 export interface PublicEnvConfig {
   readonly apiBaseUrl: string;
-  readonly apiV1BaseUrl: string;
 }
 
-const DEFAULT_API_BASE_URL = "http://localhost:8000";
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000";
 
-function normalizeBaseUrl(rawUrl: string | undefined): string {
-  const candidate = rawUrl?.trim();
-  if (!candidate) {
-    return DEFAULT_API_BASE_URL;
+export function parseApiBaseUrl(rawUrl: string | undefined): string {
+  const candidate = rawUrl?.trim() || DEFAULT_API_BASE_URL;
+  try {
+    const url = new URL(candidate);
+    if (
+      /^https?:\/\/[^/?#@\\\s]+\/?$/i.test(candidate) &&
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.pathname === "/"
+    ) {
+      return url.origin;
+    }
+  } catch {
+    // Use the same safe diagnostic for malformed URLs.
   }
-  return candidate.replace(/\/+$/, "");
+  throw new Error("NEXT_PUBLIC_API_BASE_URL must be an HTTP(S) origin with no credentials or path.");
 }
-
-const apiBaseUrl = normalizeBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL);
 
 export const publicEnv: PublicEnvConfig = {
-  apiBaseUrl,
-  apiV1BaseUrl: `${apiBaseUrl}/api/v1`,
+  apiBaseUrl: parseApiBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL),
 };

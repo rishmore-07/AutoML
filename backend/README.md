@@ -1,6 +1,6 @@
 # FastAPI backend
 
-The backend is a Python 3.12 modular monolith. The app factory and lifespan are in `app/main.py`. The system routers and response models are in `app/api/v1/` and `app/schemas/`. Typed settings, request logging and error handling live in `app/core/`. PostgreSQL, authentication, background work and frontend integration are later checkpoints.
+The backend is a Python 3.12 modular monolith. The app factory and lifespan are in `app/main.py`. The system routers and response models are in `app/api/v1/` and `app/schemas/`. Typed settings, request logging and error handling live in `app/core/`. The dashboard uses these routes via browser Fetch. PostgreSQL, authentication and background work are later checkpoints.
 
 ## Run locally
 
@@ -15,6 +15,8 @@ docker stop automl-studio-backend-dev
 ```
 
 The Dockerfile defaults to production settings. Set `APP_ENV=development` locally to expose Swagger and OpenAPI. To customise settings, copy `backend/.env.example` to `backend/.env` and replace `-e APP_ENV=development` in the run command with `--env-file backend/.env`. Environment files and generated artifacts are excluded from Git and the Docker build context. Binding to `127.0.0.1` keeps the local API off the network.
+
+For dashboard integration, see the [frontend guide](../frontend/README.md). The browser uses `http://127.0.0.1:8000` for the API and opens the frontend at `http://localhost:3000`. That frontend origin is allowed by the development CORS default.
 
 | Variable | Default in the app | Use |
 |---|---|---|
