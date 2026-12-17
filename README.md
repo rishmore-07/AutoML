@@ -15,3 +15,16 @@ Start with [Architecture v1.1](docs/ARCHITECTURE.md), [decisions](docs/DECISION_
 ## Development and deployment
 
 Read the [roadmap](docs/DEVELOPMENT_ROADMAP.md) and [development guidelines](docs/DEVELOPMENT_GUIDELINES.md) before starting a checkpoint. [Infrastructure](docs/INFRASTRUCTURE_DESIGN.md) and [deployment](docs/DEPLOYMENT.md) document the conditional Oracle Cloud preference and the early feasibility gate. Check [project status](docs/PROJECT_STATUS.md) for the verified local state and setup approval.
+
+## Frontend setup (Phase 0.5)
+
+The Next.js frontend lives in `frontend/` (`Next.js 16.5.3`, `React 19.3.1`, TypeScript strict mode, Tailwind CSS v4, `shadcn/ui`, `lucide-react`, `next-themes`).
+
+- **Environment:** Copy `frontend/.env.example` to `frontend/.env.local` if customising `NEXT_PUBLIC_API_BASE_URL` (defaults to `http://localhost:8000`; never place secrets in `NEXT_PUBLIC_*` variables).
+- **Commands (run inside `frontend/`, use `npm.cmd` / `npx.cmd` in restricted Windows PowerShell):**
+  - Install dependencies: `npm install`
+  - Development server: `npm run dev`
+  - Lint: `npm run lint`
+  - Type check: `npx tsc --noEmit`
+  - Production build: `npm run build`
+- **Implemented routes:** `/` (landing page) and `/dashboard` (minimal workspace shell with empty project state). FastAPI integration, auth, datasets, experiments, and serving remain pending in upcoming phases.

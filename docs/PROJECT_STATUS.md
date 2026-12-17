@@ -1,14 +1,15 @@
 # Project status
 
-Architecture v1.1, Phase 0.1, and Phase 0.2 environment checks are verified as of 2026-12-17. Local Git is initialised at `automl-studio/` with `main` matching `origin/main`, top-level workspace directories and cross-platform config files are in place, and no application code has been scaffolded yet. Committing/pushing new config files, Phase 0.5+ scaffolding, dependency installation and cloud provisioning require explicit owner approval. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 and Phase 0.1–0.5 are implemented/verified as of 2026-12-18 (`feat/frontend-foundation` branch). The Next.js frontend foundation (`/` and `/dashboard`) is scaffolded and builds cleanly; FastAPI backend, PostgreSQL persistence, ML engine, and cloud provisioning remain pending upcoming phases. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
 
 | Checkpoint | State |
 |---|---|
 | Architecture v1.1 | Approved baseline documented. Validated relative links and cross-document contracts |
 | Phase 0.1 | Completed (read-only inspection). Hardware, tools, WSL and local PostgreSQL/Docker status verified below |
 | Phase 0.2 | Verified complete (2026-12-17). Docker Desktop WSL2 engine (`linux/x86_64`), `postgres:17` (`17.12`), `python:3.12-slim` (`3.12.16`), Node `v24.18.0`, npm `11.16.0`, Git `2.55.0.windows.2`, WSL `2.7.3.0`, and native Python `3.13.14` verified |
-| Phase 0.3 & 0.4 | Workspace & repository foundation configured (2026-12-17). Existing repo (`automl-studio/.git`) and `origin` (`https://github.com/rishmore-07/AutoML.git`, `main` at `9cfead2`) reused; top-level directories, `.gitignore`, `.gitattributes`, `.editorconfig`, and `DEVELOPMENT_GUIDELINES.md` updated. Staging/committing/pushing new changes awaiting owner Git approval |
-| Phase 0.5–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 0.3 & 0.4 | Completed on `main` (`d6bd75b`, local commit; not pushed). Existing repo (`automl-studio/.git`) and `origin` (`https://github.com/rishmore-07/AutoML.git`) reused; top-level directories, `.gitignore`, `.gitattributes`, `.editorconfig`, and `DEVELOPMENT_GUIDELINES.md` configured |
+| Phase 0.5 | Implemented on `feat/frontend-foundation` (2026-12-18). Next.js `16.5.3` (`react@19.3.1`, TypeScript strict, Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`), `/` landing page, `/dashboard` workspace shell, error/loading/404 boundaries, `.env.example`, and typed `src/config/env.ts` + `src/types/api.ts`. `npm run lint`, `tsc --noEmit`, `npm run build`, and `next dev` startup verified; live Chrome DevTools inspection blocked (`DevToolsActivePort` `ENOENT`) |
+| Phase 0.6–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -46,4 +47,11 @@ The restricted shell denied CIM and service inspection and returned `Wsl/E_ACCES
 - **Phase 0.3 & 0.4 foundation:** Reused `automl-studio/.git` (`main` synced with `origin/main` at `9cfead2`, `docs: initialize AutoML Studio documentation baseline`). Created `frontend/`, `backend/`, `tests/`, `benchmarks/`, `scripts/`, `infrastructure/`, and `.github/workflows/`. Configured `.gitignore`, `.gitattributes` (LF for source/scripts/YAML/Dockerfiles, CRLF for Windows `.ps1`/`.bat`/`.cmd`), `.editorconfig`, and Git/testing rules in [development guidelines](DEVELOPMENT_GUIDELINES.md). `PROJECT_SPEC.md` SHA-256 remains `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`.
 - **Remaining before Phase 0.5:** Owner approval to stage/commit (and optionally push) Phase 0.3/0.4 config & doc updates; closing memory-heavy background apps if needed before Next.js/Docker work.
 
-Cloud account eligibility, billing settings, capacity and workload feasibility remain unverified. No images were built, no benchmarks ran, and there is no live application. Native ARM64 dependency resolution and artifact-reload validation are pending. [Roadmap](DEVELOPMENT_ROADMAP.md), [deployment](DEPLOYMENT.md)
+## Phase 0.5 verification (2026-12-18)
+
+- **Packages installed (`frontend/package.json` + `package-lock.json` preserved):** `next@16.5.3`, `react@19.3.1`, `react-dom@19.3.1`, `lucide-react@^1.94.0`, `next-themes@^0.4.6`, `radix-ui@^1.9.0`, `class-variance-authority@^0.7.1`, `cn@^0.5.2`, `shadcn@^4.24.1`, `tw-animate-css@^1.5.0`, `tailwindcss@4.3.3`, `@tailwindcss/turbopack@4.3.3`, `typescript@^5`, `eslint@^10`, `eslint-config-next@16.5.3` (`0` npm audit vulnerabilities).
+- **Checks run (`frontend/`):** `npm.cmd run lint` (exit `0`), `npx.cmd tsc --noEmit` (exit `0`), `npm.cmd run build` (exit `0`; static prerender of `/`, `/_not-found`, `/dashboard`), and `npm.cmd run dev -- --port 3000` (`Ready in 1550ms`).
+- **Known limitation / unverified check:** Live browser rendering/screenshots via `chrome_devtools` could not run because Chrome remote debugging was unavailable (`DevToolsActivePort` `ENOENT`). Manual browser check or enabling Chrome remote debugging is needed to visually inspect 390 px / 768 px / 1440 px viewports and runtime theme switching.
+- **Next checkpoint:** Phase 0.6 — FastAPI backend foundation and `/health` endpoint.
+
+Cloud account eligibility, billing settings, capacity and workload feasibility remain unverified. No backend containers were built, no benchmarks ran, and there is no live deployed application. Native ARM64 dependency resolution and artifact-reload validation are pending. [Roadmap](DEVELOPMENT_ROADMAP.md), [deployment](DEPLOYMENT.md)
