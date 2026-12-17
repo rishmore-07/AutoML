@@ -48,7 +48,10 @@ export interface HealthCheckResponse {
 
 export interface ReadinessResponse {
   readonly status: "ready";
-  readonly checks: Readonly<Record<string, "ready"> & { application: "ready" }>;
+  readonly checks: Readonly<Record<string, "ready"> & {
+    application: "ready";
+    database: "ready";
+  }>;
 }
 
 export interface SystemInfoResponse {

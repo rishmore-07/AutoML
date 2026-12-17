@@ -30,6 +30,6 @@ The Next.js frontend lives in `frontend/` (`Next.js 16.5.3`, `React 19.3.1`, Typ
   - Production build: `npm run build`
 - **Implemented routes:** `/` (landing page) and `/dashboard` (workspace shell with live FastAPI status). Open `http://localhost:3000/dashboard` when both services are running.
 
-## Backend setup (Phase 0.6)
+## Backend and PostgreSQL (Phase 0.8)
 
-The [frontend integration guide](frontend/README.md) gives exact PowerShell commands to run both services and check recovery. The [backend guide](backend/README.md) covers Docker configuration and API tests. The Python 3.12 API serves `/`, `/health`, `/ready`, and `/api/v1/system/info`. Start the container with `APP_ENV=development` for `/docs` and `/openapi.json`. Readiness checks application startup. PostgreSQL connectivity is the next checkpoint.
+The [backend guide](backend/README.md) gives the PowerShell commands to generate local credentials, start PostgreSQL with Docker Compose, apply Alembic migrations, and start the loopback API. The [frontend guide](frontend/README.md) covers Next.js and dashboard recovery. `/health` reports API liveness. `/ready` checks application startup and a bounded PostgreSQL query.

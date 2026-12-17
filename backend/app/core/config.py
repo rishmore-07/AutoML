@@ -2,8 +2,10 @@ import re
 from typing import Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 AppEnvironment = Literal["development", "test", "staging", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -19,6 +21,26 @@ class Settings(BaseSettings):
     log_level: LogLevel | None = None
     api_v1_prefix: str = "/api/v1"
     cors_allowed_origins: tuple[str, ...] | None = None
+    database_url: SecretStr | None = None
+    database_pool_size: int = Field(default=5, ge=1, le=30)
+    database_max_overflow: int = Field(default=2, ge=0, le=10)
+    database_pool_timeout: float = Field(default=10, gt=0, le=60)
+    database_connect_timeout: int = Field(default=5, ge=2, le=30)
+    database_pool_recycle: int = Field(default=1800, ge=1)
+    database_statement_timeout: int = Field(default=5000, ge=50, le=60000)
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        try:
+            url = make_url(value.get_secret_value())
+        except (ArgumentError, ValueError):
+            raise ValueError("Set DATABASE_URL to a valid PostgreSQL connection URL.") from None
+        if url.drivername != "postgresql+psycopg" or not url.host or not url.database:
+            raise ValueError("DATABASE_URL must use postgresql+psycopg with a host and database.")
+        return value
 
     @field_validator("api_v1_prefix")
     @classmethod

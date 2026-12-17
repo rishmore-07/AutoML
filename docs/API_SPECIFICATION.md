@@ -8,11 +8,13 @@ Application API prefix is `/api/v1`. Use `/health` for liveness and `/ready` for
 |---|---|
 | GET `/` | Application name, API version and documentation URL when enabled |
 | GET `/health` | `200` liveness with no external dependencies |
-| GET `/ready` | `200` after app startup, `503` while not ready. The application lifecycle is the only configured check at this checkpoint |
+| GET `/ready` | `200` with `checks.application` and `checks.database` both `ready` after startup and a successful bounded PostgreSQL query. `503` while not ready |
 | GET `/api/v1/system/info` | Application name, release version, API version, environment and enabled capabilities |
 | GET `/docs`, `/openapi.json` | API documentation and schema in development and test |
 
 Responses carry `X-Request-ID`. JSON errors put the matching ID in `error.request_id`, with `code` and `message`. Validation errors may include `error.details` with the validation source and type. The server preserves HTTP exception headers and returns a generic `500` for unexpected errors. See the [backend guide](../backend/README.md) for examples and local configuration.
+
+Readiness can return `DATABASE_NOT_CONFIGURED` or `DATABASE_UNAVAILABLE` after API startup. PostgreSQL availability does not affect `/health`. Verify migration compatibility separately with `alembic current`.
 
 ## Planned application endpoints
 

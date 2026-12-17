@@ -80,7 +80,7 @@ export default function DashboardPage() {
                     Data &amp; Auth
                   </CardDescription>
                   <Badge variant="secondary" className="font-mono text-[10px]">
-                    Phases 0.8 &amp; 2
+                    Phase 2
                   </Badge>
                 </div>
                 <CardTitle className="flex items-center gap-1.5 text-base">
@@ -88,12 +88,12 @@ export default function DashboardPage() {
                     className="size-4 text-muted-foreground"
                     aria-hidden="true"
                   />
-                  Pending Persistence
+                  Project Data &amp; Access
                 </CardTitle>
               </CardHeader>
               <CardContent className="text-xs leading-relaxed text-muted-foreground">
-                PostgreSQL metadata, private object storage, and tenant auth
-                activate in upcoming checkpoints.
+                Project records, private object storage, and tenant access are
+                planned for later checkpoints.
               </CardContent>
             </Card>
           </section>
@@ -103,7 +103,7 @@ export default function DashboardPage() {
             <EmptyState
               icon={<FolderKanban className="size-5" />}
               title="No projects available yet"
-              description="Project creation and dataset uploads will be available after persistence and project access are implemented."
+              description="Project creation and dataset uploads will be available after project storage and access are implemented."
               actions={
                 <>
                   <Button asChild variant="outline" size="sm">

@@ -38,6 +38,7 @@ export function getReadiness(options?: SystemRequestOptions) {
       value.status === "ready" &&
       isJsonObject(value.checks) &&
       value.checks.application === "ready" &&
+      value.checks.database === "ready" &&
       Object.values(value.checks).every((check) => check === "ready"),
     options,
   );
@@ -66,6 +67,7 @@ export interface SystemCheck {
   readonly reachable: boolean;
   readonly healthy: boolean;
   readonly readiness: "ready" | "not-ready" | "unknown";
+  readonly database: "ready" | "unavailable" | "not-configured" | "unknown";
   readonly application?: ApplicationInfo;
   readonly info?: SystemInfoResponse;
   readonly error?: ApiError;
@@ -86,6 +88,15 @@ export async function checkSystemStatus(options?: SystemRequestOptions): Promise
   });
   const readinessError = failures[2];
   const notReady = readinessError?.status === 503 && readinessError.kind === "http";
+  const databaseErrorCode = notReady ? readinessError.backend?.code : undefined;
+  let database: SystemCheck["database"] = "unknown";
+  if (readiness.status === "fulfilled") {
+    database = "ready";
+  } else if (databaseErrorCode === "DATABASE_UNAVAILABLE") {
+    database = "unavailable";
+  } else if (databaseErrorCode === "DATABASE_NOT_CONFIGURED") {
+    database = "not-configured";
+  }
   const failure = failures.find((error, index) => error && !(index === 2 && notReady));
   const reachable =
     results.some((result) => result.status === "fulfilled") ||
@@ -103,6 +114,7 @@ export async function checkSystemStatus(options?: SystemRequestOptions): Promise
     reachable,
     healthy: health.status === "fulfilled",
     readiness: readiness.status === "fulfilled" ? "ready" : notReady ? "not-ready" : "unknown",
+    database,
     application: application.status === "fulfilled" ? application.value.data : undefined,
     info: info.status === "fulfilled" ? info.value.data : undefined,
     error: failure ?? readinessError,

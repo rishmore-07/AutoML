@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.core.logging import logger
 from app.main import create_app
-from app.schemas.system import HealthResponse, ReadinessResponse, RootResponse, SystemInfoResponse
+from app.schemas.system import HealthResponse, RootResponse, SystemInfoResponse
 
 pytestmark = pytest.mark.anyio
 
@@ -22,7 +22,6 @@ pytestmark = pytest.mark.anyio
             {"name": "AutoML Studio", "api_version": "v1", "documentation_url": "/docs"},
         ),
         ("/health", HealthResponse, {"status": "healthy", "service": "automl-studio-api"}),
-        ("/ready", ReadinessResponse, {"status": "ready", "checks": {"application": "ready"}}),
         (
             "/api/v1/system/info",
             SystemInfoResponse,
@@ -44,7 +43,7 @@ async def test_system_endpoints(client, path, schema, body):
 
 
 async def test_startup_gates_readiness_and_shutdown_resets_it():
-    application = create_app(Settings(_env_file=None, app_env="test"))
+    application = create_app(Settings(_env_file=None, app_env="test", database_url=None))
     transport = ASGITransport(app=application)
     async with AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/ready")
@@ -53,7 +52,10 @@ async def test_startup_gates_readiness_and_shutdown_resets_it():
         assert (await client.get("/health")).status_code == 200
 
         async with application.router.lifespan_context(application):
-            assert (await client.get("/ready")).status_code == 200
+            response = await client.get("/ready")
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "DATABASE_NOT_CONFIGURED"
+            assert (await client.get("/health")).status_code == 200
 
         assert (await client.get("/ready")).status_code == 503
 
@@ -64,6 +66,16 @@ async def test_docs_and_openapi(client):
     assert response.status_code == 200
     assert "/api/v1/system/info" in response.json()["paths"]
     assert "SystemInfoResponse" in response.json()["components"]["schemas"]
+
+
+def test_database_settings_hide_credentials_and_require_psycopg():
+    settings = Settings(
+        _env_file=None, database_url="postgresql+psycopg://test:example-only@localhost/studio"
+    )
+    assert "example-only" not in repr(settings)
+    with pytest.raises(ValidationError) as invalid:
+        Settings(_env_file=None, database_url="postgresql://test:example-only@localhost/studio")
+    assert "example-only" not in str(invalid.value)
 
 
 async def test_production_hides_docs_and_defaults_to_no_cors(make_client):

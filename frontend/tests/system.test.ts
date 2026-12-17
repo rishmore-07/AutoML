@@ -9,7 +9,7 @@ const health = { status: "healthy", service: "automl-studio-api" };
 const responses: Record<string, unknown> = {
   "/": { name: "Test Studio", api_version: "v1", documentation_url: null },
   "/health": health,
-  "/ready": { status: "ready", checks: { application: "ready" } },
+  "/ready": { status: "ready", checks: { application: "ready", database: "ready" } },
   "/api/v1/system/info": {
     name: "Test Studio",
     version: "0.1.9",
@@ -19,10 +19,10 @@ const responses: Record<string, unknown> = {
   },
 };
 
-function backendError(status: number) {
+function backendError(status: number, code = "TEST_ERROR") {
   return Response.json({
     error: {
-      code: "TEST_ERROR",
+      code,
       message: "Backend error detail",
       request_id: "body-id",
       details: [{ source: "query", type: "int_parsing" }],
@@ -141,12 +141,14 @@ test("moves from connected to unavailable and back based on fresh responses", as
   assert.equal(connected.status, "connected");
   assert.equal(connected.healthy, true);
   assert.equal(connected.readiness, "ready");
+  assert.equal(connected.database, "ready");
   assert.equal(connected.info?.version, "0.1.9");
 
   online = false;
   const offline = await checkSystemStatus();
   assert.equal(offline.status, "unavailable");
   assert.equal(offline.reachable, false);
+  assert.equal(offline.database, "unknown");
   assert.equal(offline.info, undefined);
 
   online = true;
@@ -154,15 +156,35 @@ test("moves from connected to unavailable and back based on fresh responses", as
 });
 
 test("distinguishes a reachable, healthy process from a readiness 503", async (t) => {
+  let online = false;
   t.mock.method(globalThis, "fetch", async (url: URL) =>
-    url.pathname === "/ready" ? backendError(503) : Response.json(responses[url.pathname]),
+    url.pathname === "/ready" && !online
+      ? backendError(503, "DATABASE_UNAVAILABLE")
+      : Response.json(responses[url.pathname]),
   );
   const result = await checkSystemStatus();
   assert.equal(result.status, "not-ready");
   assert.equal(result.reachable, true);
   assert.equal(result.healthy, true);
   assert.equal(result.readiness, "not-ready");
+  assert.equal(result.database, "unavailable");
   assert.equal(result.error?.requestId, "body-id");
+  online = true;
+  const recovered = await checkSystemStatus();
+  assert.equal(recovered.status, "connected");
+  assert.equal(recovered.database, "ready");
+});
+
+test("requires explicit database readiness in a successful API response", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url: URL) =>
+    url.pathname === "/ready"
+      ? Response.json({ status: "ready", checks: { application: "ready" } })
+      : Response.json(responses[url.pathname]),
+  );
+  const check = await checkSystemStatus();
+  assert.equal(check.status, "invalid-response");
+  assert.equal(check.healthy, true);
+  assert.equal(check.database, "unknown");
 });
 
 test("reports timeouts and invalid responses instead of claiming a healthy connection", async (t) => {

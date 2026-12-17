@@ -4,6 +4,9 @@
 !requirements.txt
 !requirements-dev.txt
 !pyproject.toml
+!alembic.ini
+!alembic/
+!alembic/**
 !app/
 !app/**
 !tests/

@@ -1,0 +1,22 @@
+services:
+  postgres:
+    volumes:
+      - type: tmpfs
+        target: /var/lib/postgresql/data
+        tmpfs:
+          size: 268435456
+
+  tests:
+    build:
+      context: ./backend
+      target: test
+    image: automl-studio-backend:phase08-test
+    environment:
+      APP_ENV: test
+      TEST_DATABASE_URL: "postgresql+psycopg://studio_runtime:${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB to a dedicated automl_studio_test_ name}"
+      TEST_MIGRATION_DATABASE_URL: "postgresql+psycopg://studio_migrator:${STUDIO_MIGRATION_PASSWORD:?Set STUDIO_MIGRATION_PASSWORD}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB to a dedicated automl_studio_test_ name}"
+    command: ["python", "-m", "pytest", "-m", "postgres", "-p", "no:cacheprovider"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [database]

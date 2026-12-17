@@ -2,6 +2,14 @@
 
 PostgreSQL is authoritative. Use Alembic migrations, UUID keys, UTC timestamps, a bounded connection pool and explicit project ownership. The API derives user identity from the verified identity provider issuer and subject. Use composite foreign keys or equivalent transactional constraints to prevent references across projects.
 
+## Phase 0.8 schema
+
+Revision `0001_system_metadata` creates `studio.system_metadata`. It has a nonempty `varchar(128)` primary key, a bounded non-null `varchar(2048)` value and two timezone-aware timestamps with server defaults. The repository updates `updated_at` via SQLAlchemy on writes. The repository flushes within the caller’s explicit transaction. There are no public metadata write routes.
+
+Local bootstrap creates the `studio` schema for `studio_migrator` and grants `studio_runtime` schema usage and application-table DML. Alembic stores revisions in `public.alembic_version`, outside the runtime DML grants. The API uses a bounded async connection pool. Readiness checks connectivity only. See the [backend guide](../backend/README.md) for migration and role details.
+
+## Planned entities
+
 | Entity | Key data and constraints |
 |---|---|
 | users, projects | Unique issuer/subject, project owner, timestamps |

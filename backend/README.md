@@ -1,72 +1,98 @@
-# FastAPI backend
+# FastAPI and PostgreSQL
 
-The backend is a Python 3.12 modular monolith. The app factory and lifespan are in `app/main.py`. The system routers and response models are in `app/api/v1/` and `app/schemas/`. Typed settings, request logging and error handling live in `app/core/`. The dashboard uses these routes via browser Fetch. PostgreSQL, authentication and background work are later checkpoints.
+FastAPI runs on Python 3.12. Its lifespan owns an async SQLAlchemy engine using Psycopg 3. Request dependencies yield a fresh session and close it when the request ends. The metadata repository only flushes. Callers define commit and rollback through an explicit transaction such as `async with session_factory.begin()`. Database polling and connection acquisition yield control to the event loop. Alembic uses a short-lived synchronous connection in a separate process.
 
-## Run locally
+## Start local development
 
-Run from the repository root with the Docker Linux engine active. Check port 8000 before starting. If another program is listening, choose a different host port or close that program yourself.
-
-```powershell
-Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
-docker build --target runtime -t automl-studio-backend:phase06 ./backend
-docker run --rm -d --name automl-studio-backend-dev -p 127.0.0.1:8000:8000 -e APP_ENV=development automl-studio-backend:phase06
-docker logs -f automl-studio-backend-dev
-docker stop automl-studio-backend-dev
-```
-
-The Dockerfile defaults to production settings. Set `APP_ENV=development` locally to expose Swagger and OpenAPI. To customise settings, copy `backend/.env.example` to `backend/.env` and replace `-e APP_ENV=development` in the run command with `--env-file backend/.env`. Environment files and generated artifacts are excluded from Git and the Docker build context. Binding to `127.0.0.1` keeps the local API off the network.
-
-For dashboard integration, see the [frontend guide](../frontend/README.md). The browser uses `http://127.0.0.1:8000` for the API and opens the frontend at `http://localhost:3000`. That frontend origin is allowed by the development CORS default.
-
-| Variable | Default in the app | Use |
-|---|---|---|
-| `APP_NAME` | `AutoML Studio` | Public application name |
-| `APP_VERSION` | `0.1.0` | Application release version |
-| `APP_ENV` | `development` | `development`, `test`, `staging` or `production` |
-| `DEBUG` | `false` | Enables debug-level logging in development or test when `LOG_LEVEL` is unset |
-| `LOG_LEVEL` | `INFO` unless debug logging is enabled | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
-| `API_V1_PREFIX` | `/api/v1` | Base path for the v1 router |
-| `CORS_ALLOWED_ORIGINS` | `["http://localhost:3000"]` in development, otherwise `[]` | JSON list of exact origins with no trailing slash. Staging and production require HTTPS |
-
-HTTP clients receive safe error messages in every environment. Staging and production disable API docs, prohibit debug logging, and use an empty CORS allowlist unless explicit HTTPS origins are supplied. CORS allows `GET` and `X-Request-ID` for the current endpoints. Credentialed CORS is disabled.
-
-## Endpoint examples
-
-| Request | Response |
-|---|---|
-| `GET /` | `200 {"name":"AutoML Studio","api_version":"v1","documentation_url":"/docs"}`. The URL is `null` when disabled |
-| `GET /health` | `200 {"status":"healthy","service":"automl-studio-api"}` |
-| `GET /ready` | `200 {"status":"ready","checks":{"application":"ready"}}` after startup, or `503` before startup completes |
-| `GET /api/v1/system/info` | `200 {"name":"AutoML Studio","version":"0.1.0","api_version":"v1","environment":"development","capabilities":["health","readiness","system_info"]}` |
-| `GET /docs`, `GET /openapi.json` | Swagger UI and the OpenAPI schema in development and test |
-
-Readiness checks the application lifespan. There are no configured external dependencies at this checkpoint. Browser Swagger assets are loaded from an external CDN by the default Swagger page.
-
-The API returns `X-Request-ID` on every response. A single client ID of up to 64 letters, digits, dots, underscores or hyphens is accepted if it starts with a letter or digit. Other values are replaced by a generated ID. An unknown route returns an envelope such as the following.
-
-```json
-{"error":{"code":"NOT_FOUND","message":"Not Found","request_id":"local-123"}}
-```
-
-Validation errors may include `details` with the source and error type. Unexpected errors return a generic `500`. JSON logs record UTC time, level, request ID, method, registered path, status and duration. Parameterized paths use their route templates, and unmatched paths are masked. Logs exclude query strings, request bodies, exception messages and credentials. CORS preflight responses follow the CORS middleware policy.
-
-## Dependencies and tests
-
-| Runtime | Version | Development | Version |
-|---|---:|---|---:|
-| Python | 3.12.16 | Pytest | 9.2.0 |
-| FastAPI | 0.168.2 | HTTPX | 0.29.0 |
-| Uvicorn | 0.58.0 | Ruff | 0.17.8 |
-| Pydantic | 2.14.4 | | |
-| Pydantic Settings | 2.16.4 | | |
-
-`requirements.txt` pins the runtime dependency graph. `requirements-dev.txt` includes that lock and pins the additional test and lint packages. Both specify PyPI wheel hashes for CPython 3.12 on Linux AMD64 and ARM64. The base image is pinned by its multi-architecture index digest. To update dependencies, resolve runtime pins in the Python 3.12 image using `pip install --dry-run --ignore-installed --only-binary=:all: --report /tmp/runtime.json` with the direct requirements. Resolve the dev graph against those runtime pins and record the SHA-256 of the supported wheels from PyPI. Rebuild both targets and run the following checks. Production images install the runtime lock only.
+From the repository root, create the ignored local configuration outside OneDrive if it does not already exist. Use independent random hexadecimal passwords so the values are safe in Compose connection URLs.
 
 ```powershell
-docker build --target test -t automl-studio-backend:phase06-test ./backend
-docker run --rm --entrypoint ruff automl-studio-backend:phase06-test check --no-cache app tests
-docker run --rm --entrypoint ruff automl-studio-backend:phase06-test format --check --no-cache app tests
-docker run --rm automl-studio-backend:phase06-test
+$dir = Join-Path $env:LOCALAPPDATA 'AutoMLStudio'
+$dbEnv = Join-Path $dir 'database.env'
+if (-not (Test-Path -LiteralPath $dbEnv)) {
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    $lines = @('POSTGRES_DB=automl_studio')
+    foreach ($key in 'POSTGRES_PASSWORD','STUDIO_MIGRATION_PASSWORD','STUDIO_RUNTIME_PASSWORD') {
+        $lines += "$key=$([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)))"
+    }
+    New-Item -ItemType File -Path $dbEnv -Value ($lines -join [char]10) -ErrorAction Stop | Out-Null
+}
+docker compose --env-file $dbEnv config --quiet
+docker compose --env-file $dbEnv build api
+docker compose --env-file $dbEnv up -d --wait postgres
+docker compose --env-file $dbEnv run --rm migrate
+docker compose --env-file $dbEnv up -d --wait api
+curl.exe --noproxy '*' --ipv4 -fsS http://127.0.0.1:8000/health
+curl.exe --noproxy '*' --ipv4 -fsS http://127.0.0.1:8000/ready
 ```
 
-Tests run the real FastAPI routes through the HTTPX ASGI transport. They require no database or external API. The pinned image and runtime wheel set support both Linux architectures. The local verification runs on AMD64. Native ARM64 execution remains a deployment checkpoint.
+Open [Swagger](http://127.0.0.1:8000/docs) or start Next.js using the [frontend guide](../frontend/README.md). Use `docker compose --env-file $dbEnv logs api` for logs. `docker compose --env-file $dbEnv stop` stops the services and keeps the named volume. To inspect migration state, run:
+
+```powershell
+docker compose --env-file $dbEnv run --rm migrate python -m alembic current
+docker compose --env-file $dbEnv run --rm migrate python -m alembic history
+```
+
+Use `config --quiet` because full Compose output resolves passwords. The PostgreSQL service has no published port. API containers connect to the service hostname `postgres`. FastAPI is published on IPv4 loopback. PostgreSQL files live in the Compose-managed named volume.
+
+## Roles and settings
+
+On first start of a fresh volume, PostgreSQL creates the bootstrapping admin and applies the role script. `studio_migrator` owns the `studio` schema and can create the Alembic revision table in `public`. `studio_runtime` has application-table DML and schema usage. It cannot create tables in either schema or modify the Alembic revision table. Run schema upgrades explicitly using the one-shot service. The API startup leaves migrations to that command.
+
+Changing the environment file does not rotate credentials on an initialized volume. Rotate a role through an authorized PostgreSQL session, update the secret source, and restart the affected service to renew pooled connections. Verify application access before retiring the old credential. Keep bootstrap credentials separate from the migration and runtime credentials.
+
+| Backend setting | Default | Purpose |
+|---|---:|---|
+| `DATABASE_URL` | Unset outside Compose | Secret `postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE` URL |
+| `DATABASE_POOL_SIZE` | 5 | Base connections per API process |
+| `DATABASE_MAX_OVERFLOW` | 2 | Extra connections per process |
+| `DATABASE_POOL_TIMEOUT` | 10 s | Normal pool checkout wait |
+| `DATABASE_CONNECT_TIMEOUT` | 5 s | Psycopg connection timeout |
+| `DATABASE_POOL_RECYCLE` | 1,800 s | Recycle older connections at checkout |
+| `DATABASE_STATEMENT_TIMEOUT` | 5,000 ms | PostgreSQL statement timeout |
+
+The pool uses pre-ping and redacts SQL parameters. Settings mask the URL. For a future Supabase connection, provision application and migration roles separately, use the provider’s approved endpoint and certificate chain, and set `sslmode=verify-full` with a trusted CA. Verify connection quotas, Alembic DDL access, and compatibility of startup options with any pooler. The local Compose connection uses the private Docker network and the local cluster. See [infrastructure](../docs/INFRASTRUCTURE_DESIGN.md).
+
+## Routes and readiness
+
+`GET /health` is independent of PostgreSQL and returns `{"status":"healthy","service":"automl-studio-api"}`. `GET /ready` requires application startup and a pooled `SELECT 1` within a two-second async budget. On success it returns `{"status":"ready","checks":{"application":"ready","database":"ready"}}`. Database outages return `503` with `DATABASE_UNAVAILABLE`, a generic message, and a request ID. With no database URL, the code is `DATABASE_NOT_CONFIGURED`. Readiness checks connectivity. Use Alembic `current` to check the schema revision.
+
+`GET /` and `GET /api/v1/system/info` continue to return system metadata. Swagger and OpenAPI are available in development and test. The localhost frontend origin remains allowed in development, and errors preserve the existing `X-Request-ID` header.
+
+## Verification
+
+The locked stack adds SQLAlchemy `2.1.10`, Psycopg and Psycopg Binary `3.3.10`, Greenlet `3.5.6`, and Alembic `1.20.1`. PostgreSQL is `17.12` and Python is `3.12.16`. Runtime and dev locks verify wheel hashes on installation. Linux ARM64 wheel availability is checked separately from running the application on ARM64.
+
+Run the unit suite without a database:
+
+```powershell
+docker build --target test -t automl-studio-backend:phase08-test ./backend
+docker run --rm --entrypoint ruff automl-studio-backend:phase08-test check --no-cache app tests alembic
+docker run --rm --entrypoint ruff automl-studio-backend:phase08-test format --check --no-cache app tests alembic
+docker run --rm automl-studio-backend:phase08-test
+```
+
+For destructive migration tests, use the temporary Compose overlay and generate fresh credentials. The integration suite validates the distinct test database name, service host and migration/runtime identities before modifying the schema. The test database uses tmpfs and is removed with its container.
+
+```powershell
+$nonce = [Guid]::NewGuid().ToString('N').Substring(0, 10)
+$testEnv = Join-Path $env:TEMP "automl-studio-$nonce.env"
+$lines = @("POSTGRES_DB=automl_studio_test_$nonce")
+foreach ($key in 'POSTGRES_PASSWORD','STUDIO_MIGRATION_PASSWORD','STUDIO_RUNTIME_PASSWORD') {
+    $lines += "$key=$([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)))"
+}
+New-Item -ItemType File -Path $testEnv -Value ($lines -join [char]10) -ErrorAction Stop | Out-Null
+$arguments = @('--env-file', $testEnv, '-p', "automl-studio-test-$nonce", '-f', 'compose.yaml', '-f', 'compose.test.yaml')
+try {
+    docker compose @arguments config --quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Test Compose configuration failed.' }
+    docker compose @arguments run --rm --build tests
+    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL integration tests failed.' }
+}
+finally {
+    docker compose @arguments down
+    Remove-Item -LiteralPath $testEnv
+}
+```
+
+Run downgrade and reapply only in the isolated test stack. The initial revision `0001_system_metadata` manages `studio.system_metadata`. The [project status](../docs/PROJECT_STATUS.md) records restart, resource and migration observations.

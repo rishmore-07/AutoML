@@ -16,9 +16,14 @@ class HealthResponse(BaseModel):
     service: Literal["automl-studio-api"] = "automl-studio-api"
 
 
+class ReadinessChecks(BaseModel):
+    application: Literal["ready"] = "ready"
+    database: Literal["ready"] = "ready"
+
+
 class ReadinessResponse(BaseModel):
     status: Literal["ready"] = "ready"
-    checks: dict[str, Literal["ready"]]
+    checks: ReadinessChecks
 
 
 class SystemInfoResponse(BaseModel):

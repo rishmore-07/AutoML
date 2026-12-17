@@ -15,18 +15,27 @@ from app.core.exceptions import (
     handle_validation_error,
 )
 from app.core.logging import REQUEST_ID_HEADER, RequestContextMiddleware, configure_logging, logger
+from app.database.engine import create_database_engine
+from app.database.session import create_session_factory
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     settings: Settings = application.state.settings
     configure_logging(settings.log_level or ("DEBUG" if settings.debug else "INFO"))
+    engine = create_database_engine(settings) if settings.database_url is not None else None
+    application.state.session_factory = (
+        create_session_factory(engine) if engine is not None else None
+    )
     application.state.ready = True
     logger.info("application.started")
     try:
         yield
     finally:
         application.state.ready = False
+        application.state.session_factory = None
+        if engine is not None:
+            await engine.dispose()
         logger.info("application.stopped")
 
 
@@ -43,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.state.settings = settings
     application.state.ready = False
+    application.state.session_factory = None
     application.include_router(probes)
     application.include_router(v1_router, prefix=settings.api_v1_prefix)
     application.add_exception_handler(HTTPException, handle_http_error)

@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 is approved and checkpoints 0.1–0.7 have been verified as of 2026-12-18. The Next.js dashboard reads live FastAPI system status on `feat/frontend-backend-integration`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 is approved and checkpoints 0.1–0.8 have been verified as of 2026-12-18. The Next.js dashboard reads FastAPI and PostgreSQL readiness on `feat/database-foundation`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
 
 | Checkpoint | State |
 |---|---|
@@ -11,8 +11,9 @@ Architecture v1.1 is approved and checkpoints 0.1–0.7 have been verified as of
 | Phase 0.5 | Implemented on `feat/frontend-foundation` (2026-12-18). Next.js `16.5.3` (`react@19.3.1`, TypeScript strict, Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`, `next-themes`), `/` landing page, `/dashboard` workspace shell, error/loading/404 boundaries, `.env.example`, and typed `src/config/env.ts` + `src/types/api.ts`. `npm run lint`, `tsc --noEmit`, `npm run build`, and `next dev` startup verified; live Chrome DevTools inspection blocked (`DevToolsActivePort` `ENOENT`) |
 | Phase 0.6 | Verified locally. Runtime and test images built, Ruff checks passed, 23 tests passed, and live API and documentation requests passed |
 | Phase 0.7 | Verified. Dashboard fetches real FastAPI status. Browser outage, recovery and CORS checks passed |
-| Phase 0.8 | Ready for separate approval. PostgreSQL and Alembic integration is pending |
-| Phase 0.9–0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 0.8 | Verified. PostgreSQL persistence, Alembic lifecycle, readiness, and browser outage and recovery passed |
+| Phase 0.9 | Ready for separate approval. Environment configuration and automated testing |
+| Phase 0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -75,3 +76,12 @@ Cloud account eligibility, billing settings, capacity and workload feasibility r
 - **Live browser:** Chrome returned `200` from `/`, `/health`, `/ready` and `/api/v1/system/info` on initial load and after restart. Refresh while FastAPI was stopped showed Unavailable and preserved the last successful check. The page remained usable and recovery restored Connected. No unhandled browser exceptions occurred. The allowed preflight returned `200` and the browser read `X-Request-ID`. A request from `http://127.0.0.1:3000` was blocked by CORS. The smoke container was removed.
 - **Checks:** Frontend lint, `tsc --noEmit`, 12 Node tests and the production build exited `0`. Backend Ruff lint and formatting passed, and all 23 pytest tests passed. PostgreSQL has no readiness check yet. See the [frontend guide](../frontend/README.md) for startup and test commands.
 - **Integrity:** `docs/UI_UX_DESIGN.md` retained its pre-existing unstaged content. `PROJECT_SPEC.md` retained SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`.
+
+## Phase 0.8 verification (2026-12-18)
+
+- **Prerequisites:** The active OneDrive checkout started on `main` at `61a5a41` with frontend and backend ancestry intact. Local Docker reported `linux/x86_64` and Compose v5.5.1. Python 3.12.16 and the PostgreSQL 17.12 image were available. The frontend and backend baseline tests passed (12 and 23). Port 8000 was free and the existing Next.js server at port 3000 served the integration.
+- **Database setup and migration:** Both Compose configurations passed `config --quiet`. The local stack published FastAPI at `127.0.0.1:8000` and published no PostgreSQL port. The one-shot migration returned `0001_system_metadata (head)` from `alembic current`. `alembic history` showed `<base> -> 0001_system_metadata (head)`. The six integration tests exercised empty-schema upgrade, downgrade and reapply in a separate tmpfs database. They also verified the runtime role restrictions, CRUD, unique constraint, transaction rollback, session cleanup, and readiness under an exhausted pool.
+- **Live verification:** A unique committed metadata row was retrieved after closing its session, restarting FastAPI, restarting PostgreSQL, and recreating PostgreSQL with the same `automl-studio_postgres-data` volume. The row was deleted and verified absent. During the database outage, `/health` returned `200` in 21 ms and `/ready` returned `503 DATABASE_UNAVAILABLE` in 2,014 ms. After PostgreSQL returned, `/ready` responded `200` in 31 ms. The API start time remained unchanged during outage and recovery. Chrome displayed Database ready, Database unavailable with Healthy liveness, and Database ready again after refresh.
+- **Resources:** PostgreSQL reached Compose health in 5.727 s and the migration command took 4.095 s including the one-shot container. Normal readiness took 98 ms. A single idle sample showed PostgreSQL at 19.04 MiB and 0.06% CPU, and FastAPI at 59.27 MiB and 0.22% CPU (78.31 MiB combined). The volume used 47 MiB by `du -sm`. These are local observations, not capacity guarantees.
+- **Regression:** Both backend Docker images built and `pip check` passed. Ruff lint and format passed (27 Python files), 23 backend unit tests and six PostgreSQL integration tests passed, and all 13 frontend tests passed. Frontend ESLint, TypeScript, and the production build passed. Hash-checked download of the full runtime and test lock for ARM64 passed. Native ARM64 execution remains pending.
+- **Cleanup and handoff:** The synthetic rows and disposable test containers were removed. The new local Compose services were stopped and the development volume was retained. Generated development credentials are stored outside OneDrive and were excluded from Git. Both protected documents retained their original hashes. See the [backend guide](../backend/README.md) for startup, migration, and isolation commands.

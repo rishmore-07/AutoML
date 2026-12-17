@@ -12,9 +12,11 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r
     && python -m pip check
 COPY app/ ./app/
 COPY tests/ ./tests/
+COPY alembic.ini ./
+COPY alembic/ ./alembic/
 COPY pyproject.toml ./
 USER 10001:10001
-CMD ["python", "-m", "pytest", "-p", "no:cacheprovider"]
+CMD ["python", "-m", "pytest", "-m", "not postgres", "-p", "no:cacheprovider"]
 
 FROM base AS runtime
 ENV APP_ENV=production
@@ -22,6 +24,8 @@ COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements.txt \
     && python -m pip check
 COPY app/ ./app/
+COPY alembic.ini ./
+COPY alembic/ ./alembic/
 USER 10001:10001
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s \

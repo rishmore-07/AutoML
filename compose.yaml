@@ -1,0 +1,57 @@
+name: automl-studio
+
+x-runtime: &runtime
+  build:
+    context: ./backend
+    target: runtime
+  image: automl-studio-backend:phase08
+
+services:
+  postgres:
+    image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+    environment:
+      POSTGRES_USER: studio_admin
+      POSTGRES_DB: ${POSTGRES_DB:-automl_studio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.database}
+      STUDIO_MIGRATION_PASSWORD: ${STUDIO_MIGRATION_PASSWORD:?Set STUDIO_MIGRATION_PASSWORD}
+      STUDIO_RUNTIME_PASSWORD: ${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/01-roles.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 2s
+      retries: 20
+    networks: [database]
+
+  api:
+    <<: *runtime
+    environment:
+      APP_ENV: development
+      DATABASE_URL: "postgresql+psycopg://studio_runtime:${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-automl_studio}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks: [default, database]
+
+  migrate:
+    <<: *runtime
+    profiles: [tools]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: "postgresql+psycopg://studio_migrator:${STUDIO_MIGRATION_PASSWORD:?Set STUDIO_MIGRATION_PASSWORD}@postgres:5432/${POSTGRES_DB:-automl_studio}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    networks: [database]
+
+volumes:
+  postgres-data:
+
+networks:
+  database:
+    internal: true

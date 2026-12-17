@@ -17,10 +17,18 @@ const statusLabels: Record<SystemCheck["status"] | "checking", string> = {
   "invalid-response": "Unexpected response",
 };
 
+const databaseLabels: Record<SystemCheck["database"], string> = {
+  ready: "Database ready",
+  unavailable: "Database unavailable",
+  "not-configured": "Database not configured",
+  unknown: "Unverified",
+};
+
 export function SystemStatus() {
   const { checking, check, lastSuccessfulAt, refresh } = useSystemStatus();
   const status = checking ? "checking" : check?.status ?? "unavailable";
   const IndicatorIcon = checking ? LoaderCircle : status === "connected" ? CircleCheck : CircleAlert;
+  const database = check?.database ?? "unknown";
 
   return (
     <Card className="sm:col-span-2">
@@ -56,7 +64,7 @@ export function SystemStatus() {
       <CardContent className="space-y-3 text-sm" aria-busy={checking}>
         {!checking && check?.error ? (
           <p role="alert" className="text-destructive">
-            {status === "not-ready" ? "FastAPI responded and the application is not ready yet." : check.error.message}
+            {status === "not-ready" ? "FastAPI is reachable, but a readiness check failed." : check.error.message}
             {check.error.requestId ? (
               <span className="ml-2 break-all font-mono text-xs">Request ID {check.error.requestId}</span>
             ) : null}
@@ -74,6 +82,10 @@ export function SystemStatus() {
           <div>
             <dt className="text-muted-foreground">Application readiness</dt>
             <dd>{checking ? "Checking" : check?.readiness === "ready" ? "Ready" : check?.readiness === "not-ready" ? "Not ready" : "Unverified"}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">PostgreSQL</dt>
+            <dd>{checking ? "Checking" : databaseLabels[database]}</dd>
           </div>
           <div>
             <dt className="text-muted-foreground">API version</dt>
