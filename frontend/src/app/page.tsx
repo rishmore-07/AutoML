@@ -68,9 +68,7 @@ export default function LandingPage() {
                 <strong className="font-medium text-foreground">
                   Implementation status:
                 </strong>{" "}
-                Only the Next.js frontend shell and workspace layout are live in
-                Phase 0.5. FastAPI endpoints, PostgreSQL persistence, ML
-                pipelines, and serving roll out sequentially in upcoming phases.
+                {SITE_CONFIG.phaseSummary}
               </p>
             </div>
           </div>
@@ -93,8 +91,8 @@ export default function LandingPage() {
               </h2>
             </div>
             <p className="max-w-md text-sm text-muted-foreground">
-              Every step enforces deterministic splits, budget checks, and
-              reproducible artifacts before promotion.
+              The planned workflow includes deterministic splits, budget checks,
+              and reproducible artifacts before promotion.
             </p>
           </div>
 
@@ -123,9 +121,9 @@ export default function LandingPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <Badge variant="default" className="font-mono text-[11px]">
-                Phase 0.5 Active
+                Foundation
               </Badge>
-              <span>Landing &amp; Workspace Shell</span>
+              <span>Workspace, API &amp; Database</span>
               <span aria-hidden="true">·</span>
               <Badge variant="secondary" className="font-mono text-[11px]">
                 Planned

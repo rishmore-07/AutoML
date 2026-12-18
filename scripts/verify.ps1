@@ -126,6 +126,16 @@ function Test-Postgres {
             $env:STUDIO_SMOKE_ENV_FILE = $testEnv
             Push-Location (Join-Path $root 'frontend')
             try { Invoke-Step 'Chrome browser smoke' $npm @('run', 'test:smoke') } finally { Pop-Location }
+            # Resuming PostgreSQL can restore SQL before the container health check updates.
+            $recoveryTimer = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                $health = docker inspect --format '{{.State.Health.Status}}' $postgres
+                if ($LASTEXITCODE -ne 0) { throw 'Could not inspect PostgreSQL after recovery.' }
+                if ($health -eq 'healthy') { break }
+                Start-Sleep -Seconds 1
+            } while ($recoveryTimer.Elapsed.TotalSeconds -lt 30)
+            if ($health -ne 'healthy') { throw 'PostgreSQL container health did not recover within 30 seconds.' }
+            Write-Host ('PostgreSQL container health confirmed in {0:N2}s' -f $recoveryTimer.Elapsed.TotalSeconds)
             Invoke-Step 'Smoke schema after recovery' 'docker' ($compose + @('run', '--rm', 'migrate', 'python', '-m', 'alembic', 'current', '--check-heads'))
         }
     } finally {

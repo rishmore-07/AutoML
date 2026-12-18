@@ -30,6 +30,9 @@ test("the dashboard follows PostgreSQL readiness through an outage and recovery"
   page.on("pageerror", (error) => pageErrors.push(error));
   expect((await page.goto("/"))?.status()).toBe(200);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("main").getByText(
+    /FastAPI system endpoints and PostgreSQL foundation are implemented locally/,
+  )).toBeVisible();
   const [initialReadiness] = await Promise.all([
     page.waitForResponse(`${api}/ready`, { timeout: 10_000 }),
     page.getByRole("main").getByRole("link", { name: "Open Workspace" }).click(),

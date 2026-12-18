@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 is approved and checkpoints 0.1–0.9 have been verified locally as of 2026-12-18. The development and CI foundation is on `feat/development-ci-foundation`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 is approved and all Phase 0 checkpoints have been verified locally as of 2026-12-18. The foundation sign-off is on `chore/foundation-sign-off`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
 
 | Checkpoint | State |
 |---|---|
@@ -13,8 +13,9 @@ Architecture v1.1 is approved and checkpoints 0.1–0.9 have been verified local
 | Phase 0.7 | Verified. Dashboard fetches real FastAPI status. Browser outage, recovery and CORS checks passed |
 | Phase 0.8 | Verified. PostgreSQL persistence, Alembic lifecycle, readiness, and browser outage and recovery passed |
 | Phase 0.9 | Verified locally. Environment configuration, CI definition, 65 passing tests, stalled-database recovery and development commands |
-| Phase 0.10 | Ready for separate foundation sign-off |
-| Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 0.10 | Local foundation sign-off passed. All 65 tests and the final verification workflow passed |
+| Phase 1 | Ready for separate approval. Accessible project-scoped UI shell with labelled mock data |
+| Phases 2–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -106,3 +107,25 @@ Cloud account eligibility, billing settings, capacity and workload feasibility r
 **Resource observations:** The final smoke sample measured 71.66 MiB for tmpfs PostgreSQL and 59.13 MiB for FastAPI (130.79 MiB combined), with 1.08% and 0.32% CPU respectively. Local runtime, test, and PostgreSQL images reported 267 MB, 325 MB, and 706 MB. The final development sample after migrations was 86.99 MiB combined. These samples reflect local operation at the time of the checks. The earlier Windows clean install encountered a locked SWC binary in a running Next.js process. The subsequent clean install and checks succeeded in the original checkout once that process had exited. The clean install emitted existing peer-dependency warnings for three Next.js ESLint plugins and the installed ESLint 10. Lint passed. To reduce memory pressure, the final combined run reused the verified install and reran the remaining frontend checks.
 
 **Pipeline and handoff:** The three standard Ubuntu CI jobs invoke the same local suite entry points for frontend, backend, and PostgreSQL. The workflow uses read-only permissions, full action commit pins, npm cache, job timeouts and cancellation of superseded runs. Browser tests remain a local smoke check. All 65 tests passed locally and the disposable test resources were removed. Development services were stopped, retaining the PostgreSQL volume and external credentials. Native ARM64, actual provider TLS connectivity, hosted CI execution, and applicable CI usage allowances remain unverified. Phase 0.10 requires separate sign-off.
+
+## Phase 0.10 foundation sign-off (2026-12-18)
+
+The review started from a clean `dc0fe7d` checkout and confirmed `9cfead2`, `d6bd75b`, `423463a`, `77c0906`, `61a5a41`, `de3bac2`, and `dc0fe7d` in its ancestry. The configured GitHub repository responded to `git ls-remote --symref origin HEAD refs/heads/main`, confirming `main` at `61a5a41`. The sign-off branch preserves the original feature branches and is local.
+
+| Checkpoint | Implementation evidence | Test evidence | Status | Remaining limitation |
+|---|---|---|---|---|
+| 0.1 Environment inspection | Initial hardware and toolchain snapshot recorded above | Current Windows RAM, tools, and Docker architecture checked | Pass | Available memory varies by workload |
+| 0.2 Environment setup | Existing Docker Desktop, Node 24.18.0, npm 11.16.0, Python 3.12.16 container, PostgreSQL 17.12 and Git 2.55.0 | Docker `linux/x86_64`, Compose 5.5.1, pinned PostgreSQL version and full suite verified | Pass | Native ARM64 execution is deferred |
+| 0.3 Git and GitHub | Existing repository and configured `origin`, all predecessor commits and feature branches present | Live read-only remote ref lookup and Git ancestry checks passed | Pass | The remote `main` awaits approved integration of later local commits |
+| 0.4 Repository standards | `.gitignore`, `.gitattributes`, `.editorconfig`, tracked environment templates and development rules | Targeted credential scans, ignored-path checks, Git diff check and protected file hashes passed | Pass | Ongoing hygiene required as features grow |
+| 0.5 Next.js foundation | Landing page, dashboard, navigation, theme, typed environment, loading and error boundaries | Clean `npm ci`, ESLint, TypeScript, production-mode build and Chrome passed | Pass | Project-scoped screens are Phase 1 |
+| 0.6 FastAPI foundation | Typed system routes, settings, request IDs, structured logging, CORS and lifespan | Both container builds, Ruff and 44 backend unit tests passed | Pass | Domain API and authentication are later phases |
+| 0.7 Frontend/API integration | Typed browser client and live dashboard with manual refresh and error states | 14 frontend tests and real Chrome smoke passed, including API liveness and readiness transitions | Pass | Additional product screens are pending |
+| 0.8 PostgreSQL/Alembic | Private PostgreSQL network, retained volume, async SQLAlchemy repository, separate roles and revision `0001_system_metadata` | Six real PostgreSQL tests passed. Current smoke confirmed the revision after recovery. Phase 0.8 separately established persistence across service restarts. Current volume identity matched the retained volume | Pass | Managed PostgreSQL TLS connectivity is deferred |
+| 0.9 Configuration, tests and CI | Production guards, locked dependencies, unified scripts, disposable test database, Playwright and three CI jobs | Final unified verification passed. `actionlint` passed again. Phase 0.9 audits reported zero known vulnerabilities against the same dependency locks | Pass | Hosted CI and applicable usage allowances await an approved push |
+
+The initial `./scripts/verify.ps1 -Browser` clean install passed in 59.76 s. The review corrected obsolete landing, header and footer status copy that described the implemented FastAPI and PostgreSQL foundation as planned, and added a browser assertion for the accurate local status. The first browser run saw the preceding page build. After rebuilding, the Chrome test passed but Compose briefly retained the database's unhealthy status after SQL connectivity recovered. The verification script now waits up to 30 s for container health before checking the migration revision.
+
+The final `./scripts/verify.ps1 -Browser -ReuseFrontendInstall` exited `0` in 95.67 s. It passed ESLint, TypeScript, 14 frontend tests, a production-mode build (8.42 s), backend Ruff lint and format (29 files), 44 backend unit tests, six PostgreSQL integration tests and one Chrome smoke test. In the final live test `/health` stayed `200`, `/ready` returned `503` in 2,002.22 ms and 2,002.10 ms during the pause, and recovered to `200` in 23.69 ms and 15.35 ms. Docker health recovered within the added 1.27 s wait and Alembic reported `0001_system_metadata (head)`. Disposable resources were removed. The development volume and external configuration remained present and the development services were stopped. The test stack sampled 69.09 MiB for PostgreSQL and 59.13 MiB for FastAPI (128.22 MiB combined).
+
+**Sign-off:** Both original Phase 0 exit criteria are met by actual evidence. The browser displays real FastAPI data and PostgreSQL readiness, and the backend repository writes, retrieves, updates and deletes a committed PostgreSQL test record. The protected documents retained their recorded SHA-256 values. The existing npm peer warnings for Next.js ESLint plugins remain, with lint passing. There are no local foundation blockers. Hosted CI, native ARM64 and cloud verification remain future gates. Phase 1 can begin from the sign-off commit following owner approval. [Testing](TESTING_STRATEGY.md) · [Roadmap](DEVELOPMENT_ROADMAP.md)
