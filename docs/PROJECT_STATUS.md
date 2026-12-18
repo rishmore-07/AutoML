@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 is approved and all Phase 0 checkpoints have been verified locally as of 2026-12-18. The foundation sign-off is on `chore/foundation-sign-off`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 and Phase 0.1–0.10 are signed off, and Phase 1.1 (Design System & Application Shell) is implemented and verified locally on `feat/design-system-app-shell` as of 2026-12-18. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
 
 | Checkpoint | State |
 |---|---|
@@ -14,8 +14,8 @@ Architecture v1.1 is approved and all Phase 0 checkpoints have been verified loc
 | Phase 0.8 | Verified. PostgreSQL persistence, Alembic lifecycle, readiness, and browser outage and recovery passed |
 | Phase 0.9 | Verified locally. Environment configuration, CI definition, 65 passing tests, stalled-database recovery and development commands |
 | Phase 0.10 | Local foundation sign-off passed. All 65 tests and the final verification workflow passed |
-| Phase 1 | Ready for separate approval. Accessible project-scoped UI shell with labelled mock data |
-| Phases 2–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 1.1 | Implemented and verified on `feat/design-system-app-shell` (2026-12-18). Consolidated design tokens, 14 `shadcn/ui` primitives, reusable shell components, `(marketing)` & `(workspace)` route groups (`/`, `/dashboard`, `/projects`, `/settings`), collapsible sidebar, dynamic breadcrumbs, single-fetch `SystemStatusProvider`, 19 Node unit tests, and 2 Playwright Chrome E2E specs (with light/dark/collapsed/mobile screenshots) |
+| Phase 1.2–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -129,3 +129,13 @@ The initial `./scripts/verify.ps1 -Browser` clean install passed in 59.76 s. The
 The final `./scripts/verify.ps1 -Browser -ReuseFrontendInstall` exited `0` in 95.67 s. It passed ESLint, TypeScript, 14 frontend tests, a production-mode build (8.42 s), backend Ruff lint and format (29 files), 44 backend unit tests, six PostgreSQL integration tests and one Chrome smoke test. In the final live test `/health` stayed `200`, `/ready` returned `503` in 2,002.22 ms and 2,002.10 ms during the pause, and recovered to `200` in 23.69 ms and 15.35 ms. Docker health recovered within the added 1.27 s wait and Alembic reported `0001_system_metadata (head)`. Disposable resources were removed. The development volume and external configuration remained present and the development services were stopped. The test stack sampled 69.09 MiB for PostgreSQL and 59.13 MiB for FastAPI (128.22 MiB combined).
 
 **Sign-off:** Both original Phase 0 exit criteria are met by actual evidence. The browser displays real FastAPI data and PostgreSQL readiness, and the backend repository writes, retrieves, updates and deletes a committed PostgreSQL test record. The protected documents retained their recorded SHA-256 values. The existing npm peer warnings for Next.js ESLint plugins remain, with lint passing. There are no local foundation blockers. Hosted CI, native ARM64 and cloud verification remain future gates. Phase 1 can begin from the sign-off commit following owner approval. [Testing](TESTING_STRATEGY.md) · [Roadmap](DEVELOPMENT_ROADMAP.md)
+
+## Phase 1.1 verification (2026-12-18)
+
+- **Design system & shell (`frontend/`):** Added semantic surface/text/status/layout tokens in `src/app/globals.css`, 10 additional `shadcn/ui` primitives (`input`, `select`, `checkbox`, `tooltip`, `dialog`, `dropdown-menu`, `tabs`, `skeleton`, `alert`, `table`), shared components (`Breadcrumbs`, `SectionHeader`, `StatusIndicator`, `ThemeModeSelector`, `WorkspaceShell`, `SystemStatusProvider`), and route groups `(marketing)` (`/`) + `(workspace)` (`/dashboard`, `/projects`, `/settings`). Preserved `docs/PROJECT_SPEC.md` and `docs/UI_UX_DESIGN.md` unchanged.
+- **Automated & browser checks:**
+  - `npm.cmd run lint` (exit `0`), `npm.cmd run typecheck` (`next typegen && tsc --noEmit`, exit `0`), `npm.cmd test` (**19/19 passed**: 14 system API tests + 5 navigation/project-context tests), and `npm.cmd run build` (exit `0`, prerendered `/`, `/_not-found`, `/dashboard`, `/projects`, `/settings`).
+  - Backend Ruff lint/format + 44 unit tests (exit `0`) and 6 PostgreSQL tmpfs integration tests (exit `0` in `3.03s`).
+  - Playwright Chrome against live Next.js (`127.0.0.1:3100`) + FastAPI (`127.0.0.1:18000`) + PostgreSQL 17.12: **2/2 specs passed** (`shell.spec.ts` `6.0s` covering light/dark theme, sidebar collapse/expand, `/projects` & `/settings` nav with zero duplicate `/ready` calls, `1920/1440/1024/768/375px` zero horizontal overflow, mobile drawer + `Escape`, zero console/page errors; `system.spec.ts` `5.9s` covering DB outage/recovery) + `alembic current --check-heads` (`0001_system_metadata (head)`).
+- **Note on PowerShell 5.1:** `scripts/verify.ps1` uses .NET 6+ `RandomNumberGenerator::GetBytes` in its Postgres helper (requiring PowerShell 7 `pwsh`), so the Postgres + Chrome steps were run identically via Windows PowerShell 5.1 with `RandomNumberGenerator::Create()`.
+- **Next checkpoint:** Phase 1.2 — Dashboard and Project Workspace (awaiting owner approval).

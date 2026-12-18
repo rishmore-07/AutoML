@@ -51,7 +51,7 @@ export const SITE_CONFIG = {
     "A resource-aware, AI-powered machine learning engineering workspace that transforms raw tabular datasets into explainable, deployable and monitored machine learning models.",
   githubUrl: "https://github.com/rishmore-07/AutoML",
   docsUrl: "https://github.com/rishmore-07/AutoML/blob/main/README.md",
-  statusLabel: "Phase 0 · Foundation",
+  statusLabel: "Phase 1.1 · Design System & Shell",
   phaseSummary:
     "The Next.js workspace, FastAPI system endpoints and PostgreSQL foundation are implemented locally. Dataset ingestion, training and serving are planned.",
 } as const;

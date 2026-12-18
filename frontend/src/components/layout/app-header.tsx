@@ -1,111 +1,100 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Menu, X } from "lucide-react";
-import { SidebarNavContent } from "@/components/layout/app-sidebar";
+import { usePathname } from "next/navigation";
+import { ArrowLeft, FolderKanban, Lock, Menu } from "lucide-react";
+import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
-import { Badge } from "@/components/ui/badge";
+import { HeaderSystemStatusPill } from "@/components/system/system-status";
 import { Button } from "@/components/ui/button";
-import { SITE_CONFIG } from "@/config/site";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  DEFAULT_PROJECT_CONTEXT,
+  buildBreadcrumbs,
+  describeProjectContext,
+} from "@/lib/navigation";
+import type { ProjectContextState } from "@/types/workspace";
 
-export function AppHeader() {
-  const [drawerOpen, setDrawerOpen] = useState(false);
+interface AppHeaderProps {
+  readonly onOpenMobileNav: () => void;
+  readonly mobileNavOpen: boolean;
+  readonly projectContext?: ProjectContextState;
+}
 
-  useEffect(() => {
-    if (!drawerOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setDrawerOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [drawerOpen]);
+export function AppHeader({
+  onOpenMobileNav,
+  mobileNavOpen,
+  projectContext = DEFAULT_PROJECT_CONTEXT,
+}: AppHeaderProps) {
+  const pathname = usePathname() || "/dashboard";
+  const breadcrumbs = buildBreadcrumbs(pathname, projectContext);
+  const projectSummary = describeProjectContext(projectContext);
 
   return (
-    <>
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85 sm:px-6">
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            className="size-8 lg:hidden"
-            aria-expanded={drawerOpen}
-            aria-controls="workspace-mobile-drawer"
-            aria-label="Open workspace navigation"
-            onClick={() => setDrawerOpen(true)}
-          >
-            <Menu className="size-4" aria-hidden="true" />
-          </Button>
-          <div className="flex items-center gap-2 text-sm">
-            <span className="font-medium text-foreground">Workspace</span>
-            <span aria-hidden="true" className="text-muted-foreground">
-              /
-            </span>
-            <span className="text-muted-foreground">Overview</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          <Badge
-            variant="outline"
-            className="hidden items-center gap-1.5 font-mono text-[11px] sm:inline-flex"
-          >
-            <span
-              aria-hidden="true"
-              className="size-1.5 rounded-full bg-warning"
-            />
-            {SITE_CONFIG.statusLabel}
-          </Badge>
-          <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <Link href="/">
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
-              Landing
-            </Link>
-          </Button>
-          <ThemeToggle />
-        </div>
-      </header>
-
-      {drawerOpen ? (
-        <div
-          id="workspace-mobile-drawer"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Workspace navigation drawer"
-          className="fixed inset-0 z-50 flex lg:hidden"
+    <header className="sticky top-0 z-30 flex h-[var(--header-height)] items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85 sm:px-6">
+      <div className="flex min-w-0 items-center gap-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon-sm"
+          className="lg:hidden"
+          aria-expanded={mobileNavOpen}
+          aria-controls="workspace-mobile-drawer"
+          aria-label="Open workspace navigation"
+          onClick={onOpenMobileNav}
         >
-          <div
-            aria-hidden="true"
-            className="fixed inset-0 bg-foreground/25 backdrop-blur-xs"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <div className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-sidebar-border bg-sidebar shadow-lg">
-            <div className="flex items-center justify-end px-3 pt-2 lg:hidden">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="size-8"
-                aria-label="Close workspace navigation"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <X className="size-4" aria-hidden="true" />
-              </Button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <SidebarNavContent
-                currentPath="/dashboard"
-                onNavigate={() => setDrawerOpen(false)}
-              />
-            </div>
-          </div>
-        </div>
-      ) : null}
-    </>
+          <Menu className="size-4" aria-hidden="true" />
+        </Button>
+
+        <Breadcrumbs items={breadcrumbs} />
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <Link
+          href="/projects"
+          title={projectSummary.description}
+          className="hidden items-center gap-1.5 rounded-md border border-border bg-surface-subtle px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground md:inline-flex"
+        >
+          <FolderKanban className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="max-w-36 truncate">{projectSummary.label}</span>
+        </Link>
+
+        <HeaderSystemStatusPill />
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span
+              aria-disabled="true"
+              tabIndex={0}
+              className="hidden cursor-not-allowed items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-1 font-mono text-[11px] text-muted-foreground xl:inline-flex"
+            >
+              <Lock className="size-3 shrink-0" aria-hidden="true" />
+              <span>Auth (Phase 2)</span>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            Account authentication is unavailable until Phase 2
+          </TooltipContent>
+        </Tooltip>
+
+        <Button
+          asChild
+          variant="ghost"
+          size="sm"
+          className="hidden sm:inline-flex"
+        >
+          <Link href="/">
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            Landing
+          </Link>
+        </Button>
+
+        <ThemeToggle />
+      </div>
+    </header>
   );
 }

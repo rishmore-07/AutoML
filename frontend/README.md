@@ -1,6 +1,6 @@
 # AutoML Studio frontend
 
-The Next.js dashboard serves at [localhost:3000/dashboard](http://localhost:3000/dashboard). It checks FastAPI directly from the browser after hydration and shows application health, PostgreSQL readiness, metadata, and the last successful check. Refresh runs a new set of checks.
+The Next.js workspace serves `/` (landing page) and workspace routes `/dashboard`, `/projects`, and `/settings` under a shared collapsible shell. On `/dashboard`, it checks FastAPI directly from the browser via a single shared status context and shows application health, PostgreSQL readiness, metadata, and the last successful check. Refresh runs a new set of checks.
 
 ## Start both services
 
@@ -30,7 +30,7 @@ The client uses native Fetch and validates health, readiness and metadata at run
 
 ## Verification
 
-From the repository root, run `./scripts/verify.ps1 -Suite Frontend` for the clean install, lint, TypeScript, Node tests, and representative HTTPS build. To run selected checks with installed dependencies, use these commands from `frontend/`:
+From the repository root, run `./scripts/verify.ps1 -Suite Frontend` for the clean install, lint, TypeScript (`next typegen && tsc --noEmit`), Node tests (`system.test.ts` and `navigation.test.ts`), and representative HTTPS build. To run selected checks with installed dependencies, use these commands from `frontend/`:
 
 ```powershell
 npm.cmd run lint
