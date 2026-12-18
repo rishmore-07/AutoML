@@ -2,11 +2,17 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import NullPool
 
 from alembic import context
-from app.core.config import Settings
+from app.core.config import DatabaseSettings
 from app.models.system import SystemMetadata
 
 target_metadata = SystemMetadata.metadata
-settings = Settings()
+
+
+def include_name(name, object_type, parent_names):
+    if object_type == "schema":
+        return name == "studio"
+    return True
+
 
 if context.is_offline_mode():
     context.configure(
@@ -19,6 +25,7 @@ if context.is_offline_mode():
     with context.begin_transaction():
         context.run_migrations()
 else:
+    settings = DatabaseSettings()
     if settings.database_url is None:
         raise SystemExit("Set DATABASE_URL to the migration role connection.")
     engine = create_engine(
@@ -34,6 +41,8 @@ else:
                 target_metadata=target_metadata,
                 version_table_schema="public",
                 include_schemas=True,
+                include_name=include_name,
+                compare_server_default=True,
             )
             with context.begin_transaction():
                 context.run_migrations()

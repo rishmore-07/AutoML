@@ -1,5 +1,11 @@
 # Deployment and feasibility
 
+## Current CI and deployment boundary
+
+Phase 0.9 supplies a [verification workflow](../.github/workflows/ci.yml) with lint, build, unit, and PostgreSQL checks. It uses standard Ubuntu runners and contains no deployment job or cloud credentials. After an approved push, verify hosted execution, account allowances, and repository billing limits before relying on CI. Private-repository usage depends on the plan. [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)
+
+For a later deployment, set the frontend’s public HTTPS API origin at build time, inject `APP_ENV=production` and an explicit CORS list in the API, and supply the runtime role’s verified-TLS database URL through the secret store. Run Alembic separately with the migration role and confirm the revision before starting a new API version. The [backend configuration](../backend/README.md#roles-and-settings) documents these guards. Cloud endpoints and native ARM64 execution still require hands-on verification.
+
 ## Candidate order
 
 | Order | Target | Conditions |

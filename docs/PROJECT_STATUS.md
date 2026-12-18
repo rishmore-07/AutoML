@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 is approved and checkpoints 0.1–0.8 have been verified as of 2026-12-18. The Next.js dashboard reads FastAPI and PostgreSQL readiness on `feat/database-foundation`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
+Architecture v1.1 is approved and checkpoints 0.1–0.9 have been verified locally as of 2026-12-18. The development and CI foundation is on `feat/development-ci-foundation`. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md)
 
 | Checkpoint | State |
 |---|---|
@@ -12,8 +12,9 @@ Architecture v1.1 is approved and checkpoints 0.1–0.8 have been verified as of
 | Phase 0.6 | Verified locally. Runtime and test images built, Ruff checks passed, 23 tests passed, and live API and documentation requests passed |
 | Phase 0.7 | Verified. Dashboard fetches real FastAPI status. Browser outage, recovery and CORS checks passed |
 | Phase 0.8 | Verified. PostgreSQL persistence, Alembic lifecycle, readiness, and browser outage and recovery passed |
-| Phase 0.9 | Ready for separate approval. Environment configuration and automated testing |
-| Phase 0.10 and Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 0.9 | Verified locally. Environment configuration, CI definition, 65 passing tests, stalled-database recovery and development commands |
+| Phase 0.10 | Ready for separate foundation sign-off |
+| Phases 1–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -85,3 +86,23 @@ Cloud account eligibility, billing settings, capacity and workload feasibility r
 - **Resources:** PostgreSQL reached Compose health in 5.727 s and the migration command took 4.095 s including the one-shot container. Normal readiness took 98 ms. A single idle sample showed PostgreSQL at 19.04 MiB and 0.06% CPU, and FastAPI at 59.27 MiB and 0.22% CPU (78.31 MiB combined). The volume used 47 MiB by `du -sm`. These are local observations, not capacity guarantees.
 - **Regression:** Both backend Docker images built and `pip check` passed. Ruff lint and format passed (27 Python files), 23 backend unit tests and six PostgreSQL integration tests passed, and all 13 frontend tests passed. Frontend ESLint, TypeScript, and the production build passed. Hash-checked download of the full runtime and test lock for ARM64 passed. Native ARM64 execution remains pending.
 - **Cleanup and handoff:** The synthetic rows and disposable test containers were removed. The new local Compose services were stopped and the development volume was retained. Generated development credentials are stored outside OneDrive and were excluded from Git. Both protected documents retained their original hashes. See the [backend guide](../backend/README.md) for startup, migration, and isolation commands.
+
+## Phase 0.9 verification (2026-12-18)
+
+- The checkout started clean at `de3bac2` with the three previous feature commits in its history. The independent Phase 0.8 baseline passed 13 frontend tests, 23 backend unit tests, six PostgreSQL tests, and the Next.js build. Docker Linux AMD64, Compose v5.5.1, Node 24.18.0, npm 11.16.0, Python 3.12.16, and PostgreSQL 17.12 were available.
+- The environment audit identified production settings that could omit the database URL and frontend builds that could silently embed the loopback API origin. Staging and production now require database credentials, `sslmode=verify-full`, an explicit HTTPS CORS list or `[]`, and disabled debug. Alembic validates its database settings separately. Production frontend builds require an explicit non-local HTTPS origin. Local builds and disposable tests supply their own configuration. The actual build rejected a loopback production URL with exit `1` and the expected validation diagnostic.
+- The full browser check exposed a paused PostgreSQL connection whose driver cancellation delayed the original readiness response. The fix isolates each probe's session inside a shared task and enforces the response deadline independently of cleanup. A deterministic unit regression checks the deadline, constrained concurrency, and recovery. The final browser run paused only the tmpfs test database. API liveness remained `200`, readiness returned `503` in 2,002.02 ms and 2,002.24 ms, and recovery returned `200` in 19.70 ms and 19.42 ms after resuming the database. Chrome verified landing and dashboard rendering, real API status, manual refresh, degradation and recovery without page exceptions. `alembic current --check-heads` confirmed `0001_system_metadata (head)` after recovery.
+
+| Verification command | Actual result |
+|---|---|
+| `./scripts/verify.ps1 -Suite Frontend` | Exit `0` in 183.11 s, including clean `npm ci` (131.69 s), ESLint (14.71 s), TypeScript (8.73 s), 14 frontend unit tests (4.45 s), and production HTTPS-targeted build (22.12 s) |
+| `./scripts/verify.ps1 -Browser -ReuseFrontendInstall` | Final exit `0` in 148.19 s, checking the clean installed dependency tree, ESLint (21.79 s), TypeScript (7.44 s), 14 frontend tests (5.04 s), and loopback production-mode build (19.37 s). Backend test and runtime images built, Ruff lint and format passed (29 Python files), 44 backend unit tests passed (pytest 1.24 s), six actual PostgreSQL integration tests passed (pytest 3.66 s), and one Chrome smoke test passed (8.6 s test, 16.83 s command). Both Compose configurations passed quiet validation, and the disposable stack cleanup succeeded |
+| `./scripts/dev.ps1 -Action Start`, `-Action Status`, `-Action Migrate`, `-Action Stop` | All passed, in 19.31 s, 0.70 s, 12.75 s, and 1.82 s respectively. Checked the existing development revision before running upgrade, and confirmed it was already at head. Both health probes returned `200`. Volume identity and external credential file bytes matched before and after |
+| `actionlint .github/workflows/ci.yml` (1.7.12) | Exit `0`. Hosted GitHub Actions execution awaits an approved push |
+| `npm audit --omit=dev`, `npm audit` | Both exit `0`, zero reported vulnerabilities at every severity for runtime and full dependency scope |
+| `python -m pip_audit --disable-pip --require-hashes --no-deps --progress-spinner off -r requirements.txt` and the same command with `requirements-dev.txt` | Both exit `0`, zero known vulnerabilities from the PyPI advisory service. Audit tool 2.10.1 ran in a disposable container. Runtime and test `pip check` both passed |
+| Repository hygiene | Tracked templates, ignored secret and artifact paths, and targeted current-tree and Git history credential signatures checked. Historical matching credential signatures and sensitive/generated paths: zero. Protected documents match their recorded SHA-256 values |
+
+**Resource observations:** The final smoke sample measured 71.66 MiB for tmpfs PostgreSQL and 59.13 MiB for FastAPI (130.79 MiB combined), with 1.08% and 0.32% CPU respectively. Local runtime, test, and PostgreSQL images reported 267 MB, 325 MB, and 706 MB. The final development sample after migrations was 86.99 MiB combined. These samples reflect local operation at the time of the checks. The earlier Windows clean install encountered a locked SWC binary in a running Next.js process. The subsequent clean install and checks succeeded in the original checkout once that process had exited. The clean install emitted existing peer-dependency warnings for three Next.js ESLint plugins and the installed ESLint 10. Lint passed. To reduce memory pressure, the final combined run reused the verified install and reran the remaining frontend checks.
+
+**Pipeline and handoff:** The three standard Ubuntu CI jobs invoke the same local suite entry points for frontend, backend, and PostgreSQL. The workflow uses read-only permissions, full action commit pins, npm cache, job timeouts and cancellation of superseded runs. Browser tests remain a local smoke check. All 65 tests passed locally and the disposable test resources were removed. Development services were stopped, retaining the PostgreSQL volume and external credentials. Native ARM64, actual provider TLS connectivity, hosted CI execution, and applicable CI usage allowances remain unverified. Phase 0.10 requires separate sign-off.

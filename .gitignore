@@ -73,6 +73,8 @@ mlflow.db
 # Databases and logs
 *.db
 *.sqlite*
+*.pgdump
+pgdata/
 *.log
 
 # Local Docker overrides and OS/editor files

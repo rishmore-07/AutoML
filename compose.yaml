@@ -4,7 +4,7 @@ x-runtime: &runtime
   build:
     context: ./backend
     target: runtime
-  image: automl-studio-backend:phase08
+  image: automl-studio-backend:local
 
 services:
   postgres:
@@ -12,7 +12,7 @@ services:
     environment:
       POSTGRES_USER: studio_admin
       POSTGRES_DB: ${POSTGRES_DB:-automl_studio}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.database}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the external database environment file}
       STUDIO_MIGRATION_PASSWORD: ${STUDIO_MIGRATION_PASSWORD:?Set STUDIO_MIGRATION_PASSWORD}
       STUDIO_RUNTIME_PASSWORD: ${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}
     volumes:

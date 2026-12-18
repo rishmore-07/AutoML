@@ -1,5 +1,32 @@
 # Testing strategy
 
+## Foundation verification
+
+Run from the repository root in PowerShell 7 with Node.js 24 and Docker Compose 2.24.4 or later:
+
+```powershell
+./scripts/verify.ps1 -Browser
+```
+
+| Suite | Commands and coverage |
+|---|---|
+| `-Suite Frontend` | Repository hygiene, `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run build` with a representative HTTPS origin. Node tests cover public config, API contracts, timeouts, cancellation and dashboard status |
+| `-Suite Backend` | Hash-verified Docker test build, Ruff lint and format, isolated Pytest unit suite and `pip check`. Covers environment setup, secret redaction, CORS, request IDs, error contracts and readiness |
+| `-Suite Postgres` | Quiet validation of both Compose configs, PostgreSQL 17 in tmpfs and Pytest integration tests. Covers the single expected Alembic head, empty upgrade, isolated downgrade and reapply, `alembic check`, role restrictions, CRUD, rollback, bounded readiness, and recovery |
+| `-Browser` with the full suite | One Playwright worker uses an installed browser and a Next.js production-mode preview. It visits the landing page and dashboard, checks the live API, pauses only the isolated PostgreSQL container, checks `200` liveness and `503` readiness, then verifies refresh and recovery after resuming PostgreSQL. The runner confirms the migration head remains present |
+
+The default `./scripts/verify.ps1` runs the three suites sequentially. `-Browser` also builds the preview with test API port 18000 and starts Next.js on port 3100. Both bind to numeric loopback. Keep those ports free when running smoke tests. The default channel is installed Chrome. Set `STUDIO_BROWSER_CHANNEL=msedge` for installed Edge. The browser spec expects the test context created by the wrapper. If `npm ci` fails on a locked SWC file on Windows, stop the dev server using that checkout or use a clean local copy.
+
+After a successful clean frontend verification against the same lockfile, `./scripts/verify.ps1 -Browser -ReuseFrontendInstall` can reuse the installed packages to avoid repeating extraction on a memory-constrained laptop. It checks the installed dependency tree and runs the complete lint, type check, test, build, backend, database, and browser sequence. CI always performs a clean installation.
+
+The script generates random temporary credentials, clears conflicting inherited Compose credentials, verifies the test mount is tmpfs, and cleans up only the disposable Compose project. The development volume and credentials are outside the test path. Phase 0.8 separately verified committed data across API and PostgreSQL restarts with the development volume.
+
+## Hosted CI
+
+[`ci.yml`](../.github/workflows/ci.yml) invokes the same three suite commands in separate standard Ubuntu jobs on pull requests, `main` pushes and manual dispatch. The frontend job caches npm downloads by lockfile. Each job has a timeout, and newer runs cancel superseded runs for the same event and ref. Checkout and Node setup are pinned by full commit SHA with read-only repository permission. The browser suite stays local to avoid hosted browser jobs. Hosted execution and the applicable repository usage allowance require verification after an approved push. [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)
+
+## Later feature and release coverage
+
 | Layer | Acceptance focus |
 |---|---|
 | Pytest unit and ML | CSV boundaries, deterministic splits, training-only fitting, grouped and imbalanced data, regression, unseen categories, metric edge cases and artifact parity |

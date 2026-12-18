@@ -10,6 +10,7 @@ The working root is the existing `automl-studio` directory with top-level direct
 
 ## Cross-platform and testing rules
 
+- Start local services with `./scripts/dev.ps1` and run `./scripts/verify.ps1 -Browser` before foundation sign-off. Use `-Suite Frontend`, `-Suite Backend`, or `-Suite Postgres` for focused runs. The browser suite is local and CI uses the same three suite entry points.
 - Follow `.gitattributes` and `.editorconfig` (LF line endings for source, Markdown, YAML, Dockerfiles, and shell scripts) so builds stay compatible across Windows AMD64 development and Ubuntu Linux ARM64 deployment.
 - On Windows, confirm local paths and shell compatibility. If a synced OneDrive workspace causes file churn or lock issues, document the evidence and agree on a local path before moving it. Keep large datasets, scratch, virtual environments, and artifacts in configurable nonsynced locations. Use Docker Compose with an isolated PostgreSQL data volume once that setup is approved.
 - Run a secret/file scan (`git status` / `.gitignore` check) before staging files. Run relevant automated checks (`pytest` for backend/ML/security, lint/typecheck/tests and Playwright for frontend) with each behaviour change and report actual outputs, failures, and limitations before advancing.

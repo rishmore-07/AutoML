@@ -1,13 +1,9 @@
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, HTTPException, Request
 from starlette.responses import JSONResponse
 
 from app.core.config import Settings
 from app.core.exceptions import ErrorResponse, error_response
-from app.database.health import database_is_ready
-from app.database.session import get_session
+from app.database.health import DatabaseReadiness
 from app.schemas.system import (
     HealthResponse,
     ReadinessChecks,
@@ -32,16 +28,15 @@ async def health() -> HealthResponse:
 
 
 @probes.get("/ready", response_model=ReadinessResponse, responses={503: {"model": ErrorResponse}})
-async def ready(
-    request: Request, session: Annotated[AsyncSession | None, Depends(get_session)]
-) -> ReadinessResponse | JSONResponse:
+async def ready(request: Request) -> ReadinessResponse | JSONResponse:
     if not request.app.state.ready:
         raise HTTPException(status_code=503)
-    if session is None:
+    database_readiness: DatabaseReadiness | None = request.app.state.database_readiness
+    if database_readiness is None:
         return error_response(
             503, "DATABASE_NOT_CONFIGURED", "Database is not configured.", request.state.request_id
         )
-    if not await database_is_ready(session):
+    if not await database_readiness.check():
         return error_response(
             503, "DATABASE_UNAVAILABLE", "Database is unavailable.", request.state.request_id
         )

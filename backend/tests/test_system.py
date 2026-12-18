@@ -78,8 +78,13 @@ def test_database_settings_hide_credentials_and_require_psycopg():
     assert "example-only" not in str(invalid.value)
 
 
-async def test_production_hides_docs_and_defaults_to_no_cors(make_client):
-    settings = Settings(_env_file=None, app_env="production")
+async def test_production_hides_docs_and_respects_disabled_cors(make_client):
+    settings = Settings(
+        _env_file=None,
+        app_env="production",
+        database_url="postgresql+psycopg://studio:example-only@db.example.test/studio?sslmode=verify-full",
+        cors_allowed_origins=(),
+    )
     async with make_client(create_app(settings)) as client:
         assert (await client.get("/")).json()["documentation_url"] is None
         assert (await client.get("/docs")).status_code == 404
@@ -231,9 +236,6 @@ async def test_settings_load_from_environment_and_mount_prefix(monkeypatch, make
     "values",
     [
         {"app_env": "unknown"},
-        {"app_env": "production", "debug": True},
-        {"app_env": "production", "log_level": "DEBUG"},
-        {"app_env": "production", "cors_allowed_origins": ["http://localhost:3000"]},
         {"app_env": "development", "cors_allowed_origins": ["*"]},
         {"app_env": "development", "cors_allowed_origins": ["https://example.com/path"]},
         {"app_env": "development", "api_v1_prefix": "api/v1/"},

@@ -16,20 +16,15 @@ Start with [Architecture v1.1](docs/ARCHITECTURE.md), [decisions](docs/DECISION_
 
 Read the [roadmap](docs/DEVELOPMENT_ROADMAP.md) and [development guidelines](docs/DEVELOPMENT_GUIDELINES.md) before starting a checkpoint. [Infrastructure](docs/INFRASTRUCTURE_DESIGN.md) and [deployment](docs/DEPLOYMENT.md) document the conditional Oracle Cloud preference and the early feasibility gate. Check [project status](docs/PROJECT_STATUS.md) for the verified local state and setup approval.
 
-## Local frontend and backend
+## Local development
 
-The Next.js frontend lives in `frontend/` (`Next.js 16.5.3`, `React 19.3.1`, TypeScript strict mode, Tailwind CSS v4, `shadcn/ui`, `lucide-react`, `next-themes`).
+Use PowerShell 7, Node.js 24, and Docker Desktop in Linux mode with Compose 2.24.4 or later. For a fresh setup, follow the [backend credential setup](backend/README.md#start-local-development) once. Start and check the stack from the repository root:
 
-- **Environment:** Copy `frontend/.env.example` to `frontend/.env.local` if customising `NEXT_PUBLIC_API_BASE_URL`. It defaults to `http://127.0.0.1:8000`. Public environment variables must be free of secrets.
-- **Commands (run inside `frontend/`, use `npm.cmd` / `npx.cmd` in restricted Windows PowerShell):**
-  - Install dependencies: `npm install`
-  - Development server: `npm run dev`
-  - Lint: `npm run lint`
-  - Type check: `npx tsc --noEmit`
-  - API client tests: `npm test`
-  - Production build: `npm run build`
-- **Implemented routes:** `/` (landing page) and `/dashboard` (workspace shell with live FastAPI status). Open `http://localhost:3000/dashboard` when both services are running.
+```powershell
+./scripts/dev.ps1
+./scripts/dev.ps1 -Action Status
+```
 
-## Backend and PostgreSQL (Phase 0.8)
+In a second terminal, run `Set-Location frontend`, `npm.cmd ci`, and `npm.cmd run dev -- --port 3000`. Open the [workspace](http://localhost:3000/dashboard). To stop, use Ctrl+C in the frontend terminal you started and run `./scripts/dev.ps1 -Action Stop` from the root. The Docker volume retains PostgreSQL data.
 
-The [backend guide](backend/README.md) gives the PowerShell commands to generate local credentials, start PostgreSQL with Docker Compose, apply Alembic migrations, and start the loopback API. The [frontend guide](frontend/README.md) covers Next.js and dashboard recovery. `/health` reports API liveness. `/ready` checks application startup and a bounded PostgreSQL query.
+From the repository root, `./scripts/verify.ps1 -Browser` runs the full verification with installed Chrome. `./scripts/verify.ps1` runs the automated checks without the browser. Stop your frontend dev server before a clean install in the same checkout on Windows. See the [frontend guide](frontend/README.md) for the public API origin and the [testing strategy](docs/TESTING_STRATEGY.md) for local suites, migration checks, and CI.

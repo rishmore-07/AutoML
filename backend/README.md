@@ -4,7 +4,7 @@ FastAPI runs on Python 3.12. Its lifespan owns an async SQLAlchemy engine using 
 
 ## Start local development
 
-From the repository root, create the ignored local configuration outside OneDrive if it does not already exist. Use independent random hexadecimal passwords so the values are safe in Compose connection URLs.
+For first-time setup, create credentials outside OneDrive if the file is absent. Use independent random hexadecimal passwords so the values are safe in Compose URLs. Development commands reuse this file.
 
 ```powershell
 $dir = Join-Path $env:LOCALAPPDATA 'AutoMLStudio'
@@ -17,23 +17,19 @@ if (-not (Test-Path -LiteralPath $dbEnv)) {
     }
     New-Item -ItemType File -Path $dbEnv -Value ($lines -join [char]10) -ErrorAction Stop | Out-Null
 }
-docker compose --env-file $dbEnv config --quiet
-docker compose --env-file $dbEnv build api
-docker compose --env-file $dbEnv up -d --wait postgres
-docker compose --env-file $dbEnv run --rm migrate
-docker compose --env-file $dbEnv up -d --wait api
-curl.exe --noproxy '*' --ipv4 -fsS http://127.0.0.1:8000/health
-curl.exe --noproxy '*' --ipv4 -fsS http://127.0.0.1:8000/ready
 ```
 
-Open [Swagger](http://127.0.0.1:8000/docs) or start Next.js using the [frontend guide](../frontend/README.md). Use `docker compose --env-file $dbEnv logs api` for logs. `docker compose --env-file $dbEnv stop` stops the services and keeps the named volume. To inspect migration state, run:
+From the repository root, `./scripts/dev.ps1` checks Compose, builds the API image, waits for PostgreSQL, runs the one-shot migration, starts FastAPI, and checks `/health` and `/ready`. `./scripts/dev.ps1 -Action Migrate` runs the migration and prints the current revision. `./scripts/dev.ps1 -Action Status` checks running services. `./scripts/dev.ps1 -Action Stop` stops only these Compose services and keeps the named volume.
+
+For troubleshooting, use targeted logs and migration history:
 
 ```powershell
-docker compose --env-file $dbEnv run --rm migrate python -m alembic current
-docker compose --env-file $dbEnv run --rm migrate python -m alembic history
+$dbEnv = Join-Path $env:LOCALAPPDATA 'AutoMLStudio/database.env'
+docker compose --env-file $dbEnv -p automl-studio -f compose.yaml logs --tail 50 api postgres
+docker compose --env-file $dbEnv -p automl-studio -f compose.yaml run --rm migrate python -m alembic history
 ```
 
-Use `config --quiet` because full Compose output resolves passwords. The PostgreSQL service has no published port. API containers connect to the service hostname `postgres`. FastAPI is published on IPv4 loopback. PostgreSQL files live in the Compose-managed named volume.
+Compose publishes only FastAPI on IPv4 loopback at port 8000. API containers reach PostgreSQL at `postgres`, with files in the Compose-managed named volume. Use `config --quiet` to keep passwords out of output. Remove conflicting `POSTGRES_DB`, `POSTGRES_PASSWORD`, `STUDIO_MIGRATION_PASSWORD`, or `STUDIO_RUNTIME_PASSWORD` from the calling process environment if the script reports them. Compose would give such variables precedence over `--env-file`.
 
 ## Roles and settings
 
@@ -43,6 +39,10 @@ Changing the environment file does not rotate credentials on an initialized volu
 
 | Backend setting | Default | Purpose |
 |---|---:|---|
+| `APP_ENV` | `development` | `development`, `test`, `staging`, or `production`. The runtime image defaults to `production`, local Compose overrides it |
+| `APP_NAME`, `APP_VERSION`, `API_V1_PREFIX` | `AutoML Studio`, `0.1.0`, `/api/v1` | API identity and route mount |
+| `DEBUG`, `LOG_LEVEL` | `false`, automatic | INFO by default. Staging and production reject debug mode and DEBUG logging |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` in development, empty in test | JSON array of exact origins. Staging and production require an explicit array of non-local HTTPS origins or `[]` |
 | `DATABASE_URL` | Unset outside Compose | Secret `postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE` URL |
 | `DATABASE_POOL_SIZE` | 5 | Base connections per API process |
 | `DATABASE_MAX_OVERFLOW` | 2 | Extra connections per process |
@@ -51,11 +51,11 @@ Changing the environment file does not rotate credentials on an initialized volu
 | `DATABASE_POOL_RECYCLE` | 1,800 s | Recycle older connections at checkout |
 | `DATABASE_STATEMENT_TIMEOUT` | 5,000 ms | PostgreSQL statement timeout |
 
-The pool uses pre-ping and redacts SQL parameters. Settings mask the URL. For a future Supabase connection, provision application and migration roles separately, use the provider’s approved endpoint and certificate chain, and set `sslmode=verify-full` with a trusted CA. Verify connection quotas, Alembic DDL access, and compatibility of startup options with any pooler. The local Compose connection uses the private Docker network and the local cluster. See [infrastructure](../docs/INFRASTRUCTURE_DESIGN.md).
+Process environment overrides the optional backend `.env`, which overrides defaults. Compose supplies development values explicitly. For staging and production, both FastAPI and the Alembic runner require a database URL with credentials, a non-local host, and `sslmode=verify-full`. Use the trusted libpq CA or pass `sslrootcert` to the mounted CA path. Alembic needs database settings for the migration role. API CORS settings do not apply to Alembic. Verify provider connection quotas, Alembic DDL access, and pooler compatibility before production use. See [infrastructure](../docs/INFRASTRUCTURE_DESIGN.md).
 
 ## Routes and readiness
 
-`GET /health` is independent of PostgreSQL and returns `{"status":"healthy","service":"automl-studio-api"}`. `GET /ready` requires application startup and a pooled `SELECT 1` within a two-second async budget. On success it returns `{"status":"ready","checks":{"application":"ready","database":"ready"}}`. Database outages return `503` with `DATABASE_UNAVAILABLE`, a generic message, and a request ID. With no database URL, the code is `DATABASE_NOT_CONFIGURED`. Readiness checks connectivity. Use Alembic `current` to check the schema revision.
+`GET /health` is independent of PostgreSQL and returns `{"status":"healthy","service":"automl-studio-api"}`. `GET /ready` requires application startup and a pooled `SELECT 1` within a two-second async budget. One application-owned probe task manages its session and is shared by concurrent checks. The HTTP deadline is independent of driver cancellation and session cleanup, so a stalled connection cannot delay the response while the probe releases its resources. On success it returns `{"status":"ready","checks":{"application":"ready","database":"ready"}}`. Database outages return `503` with `DATABASE_UNAVAILABLE`, a generic message, and a request ID. With no database URL, the code is `DATABASE_NOT_CONFIGURED`. Readiness checks connectivity. Use Alembic `current` to check the schema revision.
 
 `GET /` and `GET /api/v1/system/info` continue to return system metadata. Swagger and OpenAPI are available in development and test. The localhost frontend origin remains allowed in development, and errors preserve the existing `X-Request-ID` header.
 
@@ -63,36 +63,11 @@ The pool uses pre-ping and redacts SQL parameters. Settings mask the URL. For a 
 
 The locked stack adds SQLAlchemy `2.1.10`, Psycopg and Psycopg Binary `3.3.10`, Greenlet `3.5.6`, and Alembic `1.20.1`. PostgreSQL is `17.12` and Python is `3.12.16`. Runtime and dev locks verify wheel hashes on installation. Linux ARM64 wheel availability is checked separately from running the application on ARM64.
 
-Run the unit suite without a database:
+From the repository root, run the backend unit suite and the isolated PostgreSQL suite:
 
 ```powershell
-docker build --target test -t automl-studio-backend:phase08-test ./backend
-docker run --rm --entrypoint ruff automl-studio-backend:phase08-test check --no-cache app tests alembic
-docker run --rm --entrypoint ruff automl-studio-backend:phase08-test format --check --no-cache app tests alembic
-docker run --rm automl-studio-backend:phase08-test
+./scripts/verify.ps1 -Suite Backend
+./scripts/verify.ps1 -Suite Postgres
 ```
 
-For destructive migration tests, use the temporary Compose overlay and generate fresh credentials. The integration suite validates the distinct test database name, service host and migration/runtime identities before modifying the schema. The test database uses tmpfs and is removed with its container.
-
-```powershell
-$nonce = [Guid]::NewGuid().ToString('N').Substring(0, 10)
-$testEnv = Join-Path $env:TEMP "automl-studio-$nonce.env"
-$lines = @("POSTGRES_DB=automl_studio_test_$nonce")
-foreach ($key in 'POSTGRES_PASSWORD','STUDIO_MIGRATION_PASSWORD','STUDIO_RUNTIME_PASSWORD') {
-    $lines += "$key=$([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)))"
-}
-New-Item -ItemType File -Path $testEnv -Value ($lines -join [char]10) -ErrorAction Stop | Out-Null
-$arguments = @('--env-file', $testEnv, '-p', "automl-studio-test-$nonce", '-f', 'compose.yaml', '-f', 'compose.test.yaml')
-try {
-    docker compose @arguments config --quiet
-    if ($LASTEXITCODE -ne 0) { throw 'Test Compose configuration failed.' }
-    docker compose @arguments run --rm --build tests
-    if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL integration tests failed.' }
-}
-finally {
-    docker compose @arguments down
-    Remove-Item -LiteralPath $testEnv
-}
-```
-
-Run downgrade and reapply only in the isolated test stack. The initial revision `0001_system_metadata` manages `studio.system_metadata`. The [project status](../docs/PROJECT_STATUS.md) records restart, resource and migration observations.
+Verification generates separate temporary test credentials, confirms the database uses tmpfs, and cleans up when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0001_system_metadata`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).

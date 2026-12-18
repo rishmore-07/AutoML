@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
@@ -37,6 +38,7 @@ def migrated_database():
     with pytest.MonkeyPatch.context() as env:
         env.setenv("DATABASE_URL", migration)
         config = Config("alembic.ini")
+        assert ScriptDirectory.from_config(config).get_heads() == [REVISION]
         engine = create_engine(migration_url, poolclass=NullPool, hide_parameters=True)
         try:
             with engine.connect() as connection:
@@ -46,6 +48,10 @@ def migrated_database():
             command.upgrade(config, "head")
             with engine.connect() as connection:
                 assert inspect(connection).has_table("system_metadata", schema="studio")
+                checks = inspect(connection).get_check_constraints(
+                    "system_metadata", schema="studio"
+                )
+                assert [check["name"] for check in checks] == ["system_metadata_key_nonempty"]
                 assert (
                     connection.scalar(text("SELECT version_num FROM public.alembic_version"))
                     == REVISION
@@ -60,6 +66,7 @@ def migrated_database():
                 )
 
             command.upgrade(config, "head")
+            command.check(config)
             with engine.connect() as connection:
                 assert inspect(connection).has_table("system_metadata", schema="studio")
                 assert (
@@ -77,6 +84,7 @@ async def postgres_app(migrated_database, make_client):
     async with make_client(app) as client:
         yield app, client
     assert app.state.session_factory is None
+    assert app.state.database_readiness is None
 
 
 async def test_migration_reapplied_and_runtime_role_is_limited(postgres_app):
@@ -95,9 +103,11 @@ async def test_migration_reapplied_and_runtime_role_is_limited(postgres_app):
         )
         assert not await session.scalar(text("SELECT has_schema_privilege('studio', 'CREATE')"))
         assert not await session.scalar(text("SELECT has_schema_privilege('public', 'CREATE')"))
-        assert not await session.scalar(
-            text("SELECT has_table_privilege('public.alembic_version', 'UPDATE')")
-        )
+        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+            assert not await session.scalar(
+                text("SELECT has_table_privilege('public.alembic_version', :privilege)"),
+                {"privilege": privilege},
+            )
 
 
 async def test_repository_crud_across_sessions(postgres_app):

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseApiBaseUrl, publicEnv } from "../src/config/env";
+import { parseApiBaseUrl, publicEnv, validateBuildApiBaseUrl } from "../src/config/env";
 import { ApiError } from "../src/lib/api/errors";
 import { checkSystemStatus, getHealth, getSystemInfo } from "../src/lib/api/system";
 
@@ -60,6 +60,19 @@ test("validates public API origins and defaults to IPv4", () => {
     "not-a-url",
   ]) {
     assert.throws(() => parseApiBaseUrl(input), /HTTP\(S\) origin/);
+  }
+});
+
+test("requires an explicit non-local HTTPS API origin for deployment builds", () => {
+  assert.equal(validateBuildApiBaseUrl("https://api.example.test/", undefined), "https://api.example.test");
+  assert.equal(validateBuildApiBaseUrl(undefined, "local"), "http://127.0.0.1:8000");
+  assert.throws(() => validateBuildApiBaseUrl(undefined, "production"), /Set NEXT_PUBLIC_API_BASE_URL/);
+  assert.throws(() => validateBuildApiBaseUrl(undefined, "preview"), /STUDIO_BUILD_TARGET/);
+  for (const origin of [
+    "http://api.example.test", "https://app.localhost.", "https://127.1", "https://[::1]",
+    "https://[::ffff:127.0.0.1]", "https://0.0.0.0",
+  ]) {
+    assert.throws(() => validateBuildApiBaseUrl(origin, "production"), /non-local HTTPS/);
   }
 });
 

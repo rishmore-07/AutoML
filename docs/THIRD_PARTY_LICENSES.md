@@ -11,4 +11,6 @@ This register records reviewed upstream license declarations. Links identify ups
 
 For distribution, keep applicable license and copyright notices. Preserve BSD conditions and disclaimers, including its endorsement condition. For Apache-2.0 distributions include the license, retain required notices, identify modified files, and include applicable `NOTICE` content. Check copied component and icon provenance and include any additional notices in the shipping package. Keep competitor packages out of production dependencies.
 
+Phase 0.9 locks Playwright `1.66.0` as a frontend development dependency. The smoke test launches an installed browser and the repository does not distribute the browser.
+
 Pending verification covers locked dependencies and the final SBOM, native wheels and bundled libraries, solver and database driver, any separate Parquet package, Auth/Storage and LLM SDKs if selected, reverse proxy and base images, benchmark datasets, and provider service terms. Docker Desktop entitlement and hosted service terms are distinct from project package licenses.
