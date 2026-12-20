@@ -102,9 +102,15 @@ function Test-Postgres {
     try {
         foreach ($key in $keys) { Remove-Item -LiteralPath "Env:$key" -ErrorAction SilentlyContinue }
         $lines = @("POSTGRES_DB=automl_studio_test_$nonce")
-        foreach ($key in $keys[1..3]) {
-            $lines += "$key=$([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)))"
-        }
+        $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+        try {
+            foreach ($key in $keys[1..3]) {
+                $bytes = New-Object byte[] 24
+                $rng.GetBytes($bytes)
+                $lines += "$key=$([BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())"
+                [Array]::Clear($bytes, 0, $bytes.Length)
+            }
+        } finally { $rng.Dispose() }
         [IO.File]::WriteAllLines($testEnv, $lines)
         Invoke-Step 'Development Compose validation' 'docker' ($base + @('config', '--quiet'))
         Invoke-Step 'Test Compose validation' 'docker' ($compose + @('config', '--quiet'))
@@ -112,8 +118,11 @@ function Test-Postgres {
         Invoke-Step 'Disposable PostgreSQL startup' 'docker' ($compose + @('up', '-d', '--wait', '--wait-timeout', '60', 'postgres'))
         $postgres = docker @compose ps -q postgres
         if ($LASTEXITCODE -ne 0 -or -not $postgres) { throw 'Disposable PostgreSQL container was not found.' }
-        $mount = docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}{{end}}{{end}}' $postgres
-        if ($LASTEXITCODE -ne 0 -or $mount -ne 'tmpfs') { throw 'Test PostgreSQL must use tmpfs.' }
+        $mountJson = docker inspect --format '{{json .Mounts}}' $postgres
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the disposable database mount.' }
+        $mounts = ConvertFrom-Json -InputObject $mountJson
+        $mount = @($mounts | Where-Object { $_.Destination -eq '/var/lib/postgresql/data' })
+        if ($mount.Count -ne 1 -or $mount[0].Type -ne 'tmpfs') { throw 'Test PostgreSQL must use tmpfs.' }
         Invoke-Step 'PostgreSQL integration and migration checks' 'docker' ($compose + @('run', '--rm', '--build', 'tests'))
 
         if ($Browser) {
