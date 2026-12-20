@@ -40,6 +40,18 @@ class ErrorResponse(BaseModel):
     error: ErrorBody
 
 
+class DomainError(HTTPException):
+    """An application-controlled diagnostic; never populate it from raw user data."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(
+            status,
+            detail=message,
+            headers={"WWW-Authenticate": "Bearer"} if status == 401 else None,
+        )
+        self.code = code
+
+
 def error_response(
     status: int,
     code: str,
@@ -62,6 +74,14 @@ async def handle_http_error(request: Request, exc: HTTPException) -> Response:
         message = HTTPStatus(exc.status_code).phrase
     except ValueError:
         message = "Request failed."
+    if isinstance(exc, DomainError):
+        return error_response(
+            exc.status_code,
+            exc.code,
+            str(exc.detail),
+            request.state.request_id,
+            headers=exc.headers,
+        )
     return error_response(
         exc.status_code,
         _ERROR_CODES.get(exc.status_code, f"HTTP_{exc.status_code}"),
@@ -122,3 +142,49 @@ class UnexpectedErrorMiddleware:
                 500, "INTERNAL_SERVER_ERROR", "Internal server error.", fields["request_id"]
             )
             await response(scope, receive, send)
+
+
+class JsonBodyLimitMiddleware:
+    """Bound small JSON writes before parsing; CSV uploads have their own streaming cap."""
+
+    def __init__(self, app: ASGIApp, limit: int = 32_768) -> None:
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope["method"] not in {"POST", "PATCH"}
+            or scope["path"].endswith("/upload")
+        ):
+            await self.app(scope, receive, send)
+            return
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > self.limit:
+                response = error_response(
+                    413,
+                    "REQUEST_TOO_LARGE",
+                    "The JSON request exceeds its size limit.",
+                    scope["state"]["request_id"],
+                )
+                await response(scope, receive, send)
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+
+        delivered = False
+
+        async def replay() -> Message:
+            nonlocal delivered
+            if delivered:
+                return await receive()
+            delivered = True
+            return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        await self.app(scope, replay, send)

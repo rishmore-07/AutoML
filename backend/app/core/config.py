@@ -84,12 +84,37 @@ class DatabaseSettings(BaseSettings):
 
 
 class Settings(DatabaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", hide_input_in_errors=True, env_ignore_empty=True
+    )
     app_name: str = Field(default="AutoML Studio", min_length=1)
     app_version: str = Field(default="0.1.0", min_length=1)
     debug: bool = False
     log_level: LogLevel | None = None
     api_v1_prefix: str = "/api/v1"
     cors_allowed_origins: Annotated[tuple[str, ...] | None, NoDecode] = None
+    auth_mode: Literal["disabled", "supabase", "local-test"] = "disabled"
+    auth_issuer: str | None = None
+    local_identity_secret: SecretStr | None = None
+    storage_directory: str = "/var/lib/studio/datasets"
+    upload_max_bytes: int = Field(default=10_000_000, ge=1, le=10_000_000)
+    dataset_max_rows: int = Field(default=25_000, ge=1, le=25_000)
+    dataset_max_columns: int = Field(default=50, ge=1, le=50)
+    dataset_max_field_chars: int = Field(default=8_192, ge=1, le=8_192)
+    dataset_max_row_chars: int = Field(default=65_536, ge=1, le=65_536)
+    parquet_max_bytes: int = Field(default=40_000_000, ge=1, le=40_000_000)
+    user_storage_bytes: int = Field(default=150_000_000, ge=1)
+    user_dataset_limit: int = Field(default=20, ge=1, le=1000)
+    user_project_limit: int = Field(default=30, ge=1, le=1000)
+    upload_requests_per_minute: int = Field(default=4, ge=1, le=20)
+    profile_requests_per_minute: int = Field(default=4, ge=1, le=20)
+    dataset_processing_timeout: int = Field(default=45, ge=5, le=120)
+    dataset_upload_timeout: int = Field(default=45, ge=5, le=120)
+    profiling_memory_mb: int = Field(default=96, ge=32, le=192)
+    profiling_scratch_mb: int = Field(default=64, ge=8, le=128)
+    profile_categories: int = Field(default=10, ge=1, le=20)
+    profile_histogram_bins: int = Field(default=10, ge=2, le=20)
+    profile_correlation_width: int = Field(default=10, ge=2, le=12)
 
     @field_validator("api_v1_prefix")
     @classmethod
@@ -134,6 +159,29 @@ class Settings(DatabaseSettings):
 
     @model_validator(mode="after")
     def validate_deployment_settings(self) -> Self:
+        if self.auth_mode == "local-test":
+            if self.app_env not in {"development", "test"}:
+                raise ValueError("Local test identity is restricted to development and test.")
+            if (
+                self.local_identity_secret is None
+                or len(self.local_identity_secret.get_secret_value()) < 32
+            ):
+                raise ValueError("Local test identity requires a generated signing secret.")
+        elif self.local_identity_secret is not None:
+            raise ValueError("Local identity secrets are only permitted in local-test mode.")
+        if self.auth_mode == "supabase":
+            parsed = urlsplit(self.auth_issuer or "")
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or is_local_host(parsed.hostname)
+                or parsed.username
+                or parsed.password
+                or parsed.query
+                or parsed.fragment
+                or parsed.path != "/auth/v1"
+            ):
+                raise ValueError("Set AUTH_ISSUER to the trusted HTTPS Supabase /auth/v1 issuer.")
         if self.app_env in DEPLOYMENT_ENVIRONMENTS:
             if self.debug or self.log_level == "DEBUG":
                 raise ValueError("Debug logging is disabled in staging and production.")

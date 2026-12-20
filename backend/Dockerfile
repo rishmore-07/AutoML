@@ -3,7 +3,8 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 RUN groupadd --gid 10001 studio \
-    && useradd --no-create-home --no-log-init --shell /usr/sbin/nologin --uid 10001 --gid 10001 studio
+    && useradd --no-create-home --no-log-init --shell /usr/sbin/nologin --uid 10001 --gid 10001 studio \
+    && install -d -m 0700 -o studio -g studio /var/lib/studio/datasets
 
 FROM base AS test
 ENV APP_ENV=test

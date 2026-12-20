@@ -1,6 +1,9 @@
+import asyncio
+import json
 import os
 import re
 import time
+from secrets import token_hex
 from uuid import uuid4
 
 import pytest
@@ -13,11 +16,289 @@ from sqlalchemy.pool import NullPool
 
 from alembic import command
 from app.core.config import Settings
+from app.core.local_identity import issue_token
 from app.main import create_app
 from app.repositories.system import SystemMetadataRepository
 
 pytestmark = [pytest.mark.postgres, pytest.mark.anyio]
-REVISION = "0001_system_metadata"
+REVISION = "0002_workspace_datasets"
+
+
+@pytest.fixture
+def workspace_settings(migrated_database, tmp_path):
+    return Settings(
+        _env_file=None,
+        app_env="test",
+        database_url=migrated_database.database_url,
+        auth_mode="local-test",
+        local_identity_secret=token_hex(32),
+        storage_directory=str(tmp_path),
+        upload_requests_per_minute=20,
+        profile_requests_per_minute=20,
+    )
+
+
+def identity_headers(settings, who="alice"):
+    return {"Authorization": "Bearer " + issue_token(settings, who)}
+
+
+async def test_workspace_real_data_tenant_isolation_and_persistence(
+    workspace_settings, make_client, tmp_path
+):
+    alice, bob = identity_headers(workspace_settings), identity_headers(workspace_settings, "bob")
+    async with make_client(create_app(workspace_settings)) as client:
+        assert (await client.get("/api/v1/me")).status_code == 401
+        a = (await client.get("/api/v1/me", headers=alice)).json()["id"]
+        b = (await client.get("/api/v1/me", headers=bob)).json()["id"]
+        assert a != b
+        assert (
+            await client.post("/api/v1/projects", headers=alice, json={"name": " "})
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/v1/projects", headers=alice, json={"name": "test", "owner_id": b}
+            )
+        ).status_code == 422
+        project = await client.post(
+            "/api/v1/projects",
+            headers=alice,
+            json={"name": "Private data", "description": "fixture"},
+        )
+        assert project.status_code == 201, project.text
+        project_id = project.json()["id"]
+        base = f"/api/v1/projects/{project_id}"
+        assert (
+            await client.patch(base, headers=alice, json={"name": "Edited private data"})
+        ).json()["name"] == "Edited private data"
+        assert (await client.get("/api/v1/projects?search=Edited&limit=1", headers=alice)).json()[
+            "total"
+        ] == 1
+        assert (await client.get("/api/v1/projects?search=Edited", headers=bob)).json()[
+            "total"
+        ] == 0
+        for method, kwargs in [
+            ("GET", {}),
+            ("PATCH", {"json": {"name": "denied"}}),
+            ("DELETE", {}),
+        ]:
+            assert (await client.request(method, base, headers=bob, **kwargs)).status_code == 404
+        assert (await client.get(base + "/datasets", headers=bob)).status_code == 404
+        raw = b"feature,target\n1,yes\n2,no\n2,no\n4,yes\n"
+        uploaded = await client.post(
+            base + "/datasets/upload?filename=churn.csv", headers=alice, content=raw
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        dataset_id = uploaded.json()["id"]
+        dataset = base + f"/datasets/{dataset_id}"
+        assert uploaded.json()["status"] == "ready_for_profiling"
+        assert uploaded.json()["row_count"] == 4
+        assert str(tmp_path) not in uploaded.text and "storage_key" not in uploaded.text
+        assert (
+            await client.post(
+                base + "/datasets/upload?filename=duplicate.csv", headers=alice, content=raw
+            )
+        ).status_code == 409
+        assert (
+            await client.post(
+                base + "/datasets/upload?filename=bad.csv", headers=alice, content=b"a,b\n1\n"
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                base + "/datasets/upload?filename=../escape.csv", headers=alice, content=raw
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                base + "/datasets/upload?filename=unauthorized.csv", headers=bob, content=raw
+            )
+        ).status_code == 404
+        for method, suffix, kwargs in [
+            ("GET", "", {}),
+            ("GET", "/preview", {}),
+            ("GET", "/profile", {}),
+            ("POST", "/profile", {}),
+            ("GET", "/download", {}),
+            ("GET", "/target?column=target", {}),
+            ("PATCH", "/target", {"json": {"column": "target", "task": "classification"}}),
+            ("DELETE", "", {}),
+        ]:
+            assert (
+                await client.request(method, dataset + suffix, headers=bob, **kwargs)
+            ).status_code == 404
+        page = await client.get(dataset + "/preview?offset=1&limit=2", headers=alice)
+        assert page.status_code == 200, page.text
+        assert page.json()["rows"] == [[2, "no"], [2, "no"]]
+        assert (await client.get(dataset + "/preview?limit=1000", headers=alice)).status_code == 422
+        profiled = await client.post(dataset + "/profile", headers=alice)
+        assert profiled.status_code == 200, profiled.text
+        data = profiled.json()
+        assert data["statistics"]["duplicate_rows"] == 1
+        assert (await client.post(dataset + "/profile", headers=alice)).json()["id"] == data["id"]
+        analysis = await client.get(dataset + "/target?column=target", headers=alice)
+        assert analysis.json()["recommended_task"] == "classification"
+        confirmed = await client.patch(
+            dataset + "/target", headers=alice, json={"column": "target", "task": "classification"}
+        )
+        assert confirmed.json()["task"] == "classification"
+        assert (await client.get(dataset + "/download", headers=alice)).content == raw
+        assert len(list(tmp_path.iterdir())) == 1
+    async with make_client(create_app(workspace_settings)) as client:
+        assert (await client.get(dataset, headers=alice)).json()["target_column"] == "target"
+        assert (await client.get(dataset + "/profile", headers=alice)).json()["id"] == data["id"]
+        assert (await client.get(dataset + "/download", headers=alice)).content == raw
+        assert (await client.delete(base, headers=alice)).json()["deleted"]
+        assert (await client.get(base, headers=alice)).status_code == 404
+        assert not list(tmp_path.iterdir())
+
+
+async def test_bounded_upload_and_interruption_cleanup(workspace_settings, make_client, tmp_path):
+    settings = workspace_settings.model_copy(
+        update={"upload_max_bytes": 40, "user_storage_bytes": 100_000_000}
+    )
+    headers = identity_headers(settings)
+    async with make_client(create_app(settings)) as client:
+        assert (
+            await client.post("/api/v1/projects", headers=headers, content=b"x" * 32_769)
+        ).status_code == 413
+        project = (
+            await client.post("/api/v1/projects", headers=headers, json={"name": "Resource tests"})
+        ).json()["id"]
+        base = f"/api/v1/projects/{project}"
+        assert (
+            await client.post(
+                base + "/datasets/upload?filename=too-big.csv",
+                headers=headers,
+                content=b"x\n" + b"1\n" * 50,
+            )
+        ).status_code == 413
+
+        async def oversized_stream():
+            yield b"a\n"
+            yield b"1\n" * 50
+
+        assert (
+            await client.post(
+                base + "/datasets/upload?filename=stream.csv",
+                headers=headers,
+                content=oversized_stream(),
+            )
+        ).status_code == 413
+
+        async def interrupted_stream():
+            yield b"a\n1\n"
+            raise RuntimeError("synthetic client interrupt")
+
+        response = await client.post(
+            base + "/datasets/upload?filename=interrupted.csv",
+            headers=headers,
+            content=interrupted_stream(),
+        )
+        assert response.status_code == 500
+        assert not list(tmp_path.iterdir())
+        assert (await client.delete(base, headers=headers)).status_code == 200
+
+
+async def test_tenant_quota_and_rate_limits(workspace_settings, make_client):
+    settings = workspace_settings.model_copy(
+        update={"user_project_limit": 1, "user_dataset_limit": 1, "upload_requests_per_minute": 1}
+    )
+    headers = identity_headers(settings, "bob")
+    async with make_client(create_app(settings)) as client:
+        project = await client.post(
+            "/api/v1/projects", headers=headers, json={"name": "Quota verification"}
+        )
+        assert project.status_code == 201
+        assert (
+            await client.post("/api/v1/projects", headers=headers, json={"name": "Excess project"})
+        ).status_code == 429
+        base = f"/api/v1/projects/{project.json()['id']}"
+        first = await client.post(
+            base + "/datasets/upload?filename=one.csv",
+            headers=headers,
+            content=b"feature,target\n1,yes\n2,no\n",
+        )
+        assert first.status_code == 201, first.text
+        second = await client.post(
+            base + "/datasets/upload?filename=two.csv", headers=headers, content=b"x,y\n1,2\n"
+        )
+        assert second.status_code == 429 and second.json()["error"]["code"] == "DATASET_QUOTA"
+        assert (
+            await client.delete(base + f"/datasets/{first.json()['id']}", headers=headers)
+        ).status_code == 200
+        limited = await client.post(
+            base + "/datasets/upload?filename=two.csv", headers=headers, content=b"x,y\n1,2\n"
+        )
+        assert limited.status_code == 429 and limited.json()["error"]["code"] == "RATE_LIMITED"
+        assert (await client.delete(base, headers=headers)).status_code == 200
+
+
+async def test_lightweight_benchmarks(workspace_settings, make_client, capsys):
+    """Measured generated CSVs at three bounded dimensions; no training."""
+    headers = identity_headers(workspace_settings)
+    async with make_client(create_app(workspace_settings)) as client:
+        created = await client.post(
+            "/api/v1/projects", headers=headers, json={"name": "Generated resource benchmarks"}
+        )
+        base = f"/api/v1/projects/{created.json()['id']}"
+        for rows, width in [(1000, 8), (10_000, 16), (25_000, 50)]:
+            header = ["category", "target", *[f"feature_{i}" for i in range(width - 2)]]
+            records = [",".join(header)]
+            for row in range(rows):
+                records.append(
+                    ",".join(
+                        [
+                            f"subject-{row}" + ("z" * 190 if width == 50 else ""),
+                            "yes" if row % 12 == 0 else "no",
+                            *[
+                                "" if (row + i) % 97 == 0 else str((row * (i + 1)) % 1000)
+                                for i in range(width - 2)
+                            ],
+                        ]
+                    )
+                )
+            raw = "\n".join(records).encode()
+            assert len(raw) <= workspace_settings.upload_max_bytes
+            start = time.perf_counter()
+            uploaded = await client.post(
+                base + f"/datasets/upload?filename=benchmark-{rows}.csv",
+                headers=headers,
+                content=raw,
+            )
+            elapsed = time.perf_counter() - start
+            assert uploaded.status_code == 201, uploaded.text
+            data = uploaded.json()
+            assert (data["row_count"], data["column_count"]) == (rows, width)
+            endpoint = base + f"/datasets/{data['id']}"
+            profiling = asyncio.create_task(client.post(endpoint + "/profile", headers=headers))
+            await asyncio.sleep(0.03)
+            start = time.perf_counter()
+            health = await client.get("/health")
+            health_seconds = time.perf_counter() - start
+            assert health.status_code == 200
+            response = await profiling
+            assert response.status_code == 200, response.text
+            profile = response.json()["statistics"]
+            assert profile["rows"] == rows and profile["column_count"] == width
+            with capsys.disabled():
+                print(
+                    "PHASE2_BENCHMARK "
+                    + json.dumps(
+                        {
+                            "rows": rows,
+                            "columns": width,
+                            "raw_bytes": len(raw),
+                            "parquet_bytes": data["processed_bytes"],
+                            "upload_request_seconds": round(elapsed, 4),
+                            **data["intake_metrics"],
+                            "profile_seconds": profile["profile_seconds"],
+                            "profile_peak_rss_kib": profile["peak_rss_kib"],
+                            "health_during_profile_seconds": round(health_seconds, 4),
+                        }
+                    )
+                )
+            assert (await client.delete(endpoint, headers=headers)).status_code == 200
+        assert (await client.delete(base, headers=headers)).status_code == 200
 
 
 @pytest.fixture(scope="module")

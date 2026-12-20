@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -8,8 +9,10 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.api.v1.endpoints.system import probes
 from app.api.v1.router import router as v1_router
+from app.core.auth import TokenVerifier
 from app.core.config import Settings
 from app.core.exceptions import (
+    JsonBodyLimitMiddleware,
     UnexpectedErrorMiddleware,
     handle_http_error,
     handle_validation_error,
@@ -58,6 +61,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     application.state.settings = settings
+    application.state.token_verifier = TokenVerifier(settings)
+    application.state.dataset_slot = asyncio.Semaphore(1)
     application.state.ready = False
     application.state.session_factory = None
     application.state.database_readiness = None
@@ -68,11 +73,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Request IDs cover preflight responses, and CORS headers cover handled server errors.
     application.add_middleware(UnexpectedErrorMiddleware)
+    application.add_middleware(JsonBodyLimitMiddleware)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
-        allow_methods=["GET"],
-        allow_headers=[REQUEST_ID_HEADER],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=[REQUEST_ID_HEADER, "Authorization", "Content-Type"],
         expose_headers=[REQUEST_ID_HEADER],
     )
     application.add_middleware(RequestContextMiddleware)

@@ -27,9 +27,16 @@ services:
 
   api:
     <<: *runtime
+    mem_limit: 512m
+    cpus: 1.5
     environment:
       APP_ENV: development
       DATABASE_URL: "postgresql+psycopg://studio_runtime:${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-automl_studio}"
+      AUTH_MODE: ${STUDIO_AUTH_MODE:-disabled}
+      AUTH_ISSUER: ${STUDIO_AUTH_ISSUER:-}
+      LOCAL_IDENTITY_SECRET: ${STUDIO_LOCAL_IDENTITY_SECRET:-}
+    volumes:
+      - datasets-data:/var/lib/studio/datasets
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,6 +58,7 @@ services:
 
 volumes:
   postgres-data:
+  datasets-data:
 
 networks:
   database:

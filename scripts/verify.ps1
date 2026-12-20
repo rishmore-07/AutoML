@@ -60,12 +60,13 @@ function Test-RepositoryHygiene {
 }
 
 function Test-Frontend {
-    $saved = Save-ProcessEnvironment @('NEXT_PUBLIC_API_BASE_URL', 'STUDIO_BUILD_TARGET', 'NEXT_TELEMETRY_DISABLED')
+    $saved = Save-ProcessEnvironment @('NEXT_PUBLIC_API_BASE_URL', 'STUDIO_BUILD_TARGET', 'NEXT_TELEMETRY_DISABLED', 'NEXT_PUBLIC_STUDIO_LOCAL_IDENTITY')
     Push-Location (Join-Path $root 'frontend')
     try {
         $env:NEXT_TELEMETRY_DISABLED = '1'
         $env:STUDIO_BUILD_TARGET = if ($Browser) { 'local' } else { 'production' }
         $env:NEXT_PUBLIC_API_BASE_URL = if ($Browser) { 'http://127.0.0.1:18000' } else { 'https://api.example.test' }
+        $env:NEXT_PUBLIC_STUDIO_LOCAL_IDENTITY = if ($Browser) { '1' } else { '0' }
         if ($ReuseFrontendInstall) {
             Invoke-Step 'Frontend installed dependency check' $npm @('ls', '--depth=0')
         } else {
@@ -91,7 +92,7 @@ function Test-Backend {
 }
 
 function Test-Postgres {
-    $keys = @('POSTGRES_DB', 'POSTGRES_PASSWORD', 'STUDIO_MIGRATION_PASSWORD', 'STUDIO_RUNTIME_PASSWORD')
+    $keys = @('POSTGRES_DB', 'POSTGRES_PASSWORD', 'STUDIO_MIGRATION_PASSWORD', 'STUDIO_RUNTIME_PASSWORD', 'STUDIO_LOCAL_IDENTITY_SECRET')
     $saved = Save-ProcessEnvironment ($keys + @('STUDIO_SMOKE_ENV_FILE', 'STUDIO_SMOKE_PROJECT'))
     $testEnv = [IO.Path]::GetTempFileName()
     $nonce = [Guid]::NewGuid().ToString('N').Substring(0, 12)
@@ -104,7 +105,7 @@ function Test-Postgres {
         $lines = @("POSTGRES_DB=automl_studio_test_$nonce")
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
         try {
-            foreach ($key in $keys[1..3]) {
+            foreach ($key in $keys[1..4]) {
                 $bytes = New-Object byte[] 24
                 $rng.GetBytes($bytes)
                 $lines += "$key=$([BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())"
@@ -149,7 +150,7 @@ function Test-Postgres {
         }
     } finally {
         try {
-            if ($started) { Invoke-Step 'Disposable stack cleanup' 'docker' ($compose + @('down')) }
+            if ($started) { Invoke-Step 'Disposable stack cleanup' 'docker' ($compose + @('down', '--volumes')) }
         } finally {
             Remove-Item -LiteralPath $testEnv
             Restore-ProcessEnvironment $saved

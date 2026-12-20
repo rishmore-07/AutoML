@@ -3,6 +3,7 @@ from sqlalchemy.pool import NullPool
 
 from alembic import context
 from app.core.config import DatabaseSettings
+from app.models import workspace as workspace_models  # noqa: F401
 from app.models.system import SystemMetadata
 
 target_metadata = SystemMetadata.metadata
