@@ -39,9 +39,14 @@ test("design system shell, navigation, themes, and responsive viewports work wit
 
   await Promise.all([
     page.waitForResponse(`${api}/ready`, { timeout: 10_000 }),
-    page.getByRole("main").getByRole("link", { name: "Open Workspace" }).click(),
+    page
+      .getByRole("main")
+      .getByRole("link", { name: "Open Workspace" })
+      .click(),
   ]);
-  await expect(page.getByRole("heading", { name: "Workspace Overview" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Workspace Overview" }),
+  ).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
 
@@ -71,7 +76,9 @@ test("design system shell, navigation, themes, and responsive viewports work wit
   await expect(page.locator("html")).not.toHaveClass(/\bdark\b/);
 
   // 3. Collapsible desktop sidebar
-  const sidebar = page.getByRole("complementary", { name: "Workspace sidebar" });
+  const sidebar = page.getByRole("complementary", {
+    name: "Workspace sidebar",
+  });
   await expect(sidebar).toHaveAttribute("data-collapsed", "false");
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(sidebar).toHaveAttribute("data-collapsed", "true");
@@ -87,20 +94,33 @@ test("design system shell, navigation, themes, and responsive viewports work wit
   // 4. Client navigation across /projects and /settings without duplicating /ready calls
   const countBeforeNav = readyRequests;
   await sidebar.getByRole("link", { name: /Projects/i }).click();
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Projects", exact: true, level: 1 }),
+  ).toBeVisible();
   await expect(breadcrumb).toContainText("Projects");
 
   await sidebar.getByRole("link", { name: /Settings/i }).click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
+  ).toBeVisible();
   await expect(breadcrumb).toContainText("Settings");
 
   // Switch theme from Settings ThemeModeSelector
   await page.getByRole("button", { name: "Dark", exact: true }).click();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
   await page.getByRole("button", { name: "Light", exact: true }).click();
+  const preference = page.getByLabel(
+    "Start with the desktop sidebar collapsed",
+  );
+  await preference.check();
+  await expect(sidebar).toHaveAttribute("data-collapsed", "true");
+  await preference.uncheck();
+  await expect(sidebar).toHaveAttribute("data-collapsed", "false");
 
   await sidebar.getByRole("link", { name: /Overview/i }).click();
-  await expect(page.getByRole("heading", { name: "Workspace Overview" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Workspace Overview" }),
+  ).toBeVisible();
   expect(readyRequests).toBe(countBeforeNav);
 
   // 5. Responsive width verification (1920, 1024, 768, 375)

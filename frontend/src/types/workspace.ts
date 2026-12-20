@@ -31,6 +31,7 @@ export interface ProjectContextState {
   readonly status: ProjectContextStatus;
   readonly projectId?: string;
   readonly projectName?: string;
+  readonly mode?: "demo";
 }
 
 export interface WorkspaceNavItem {

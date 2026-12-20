@@ -4,7 +4,8 @@ import { validateBuildApiBaseUrl } from "./src/config/env";
 
 const nextConfig: NextConfig = {
   cacheComponents: true,
-  partialPrefetching: true,
+  // Full route prefetch keeps navigation content synchronized with the pathname.
+  partialPrefetching: false,
   turbopack: {
     rules: {
       "*.css": {

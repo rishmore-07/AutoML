@@ -1,6 +1,9 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { FlaskConical } from "lucide-react";
 import { AppHeader } from "@/components/layout/app-header";
 import {
   AppSidebar,
@@ -14,8 +17,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { DEFAULT_PROJECT_CONTEXT } from "@/lib/navigation";
+import { isDemoPath, projectContextForPath } from "@/lib/navigation";
 import type { ProjectContextState } from "@/types/workspace";
+import { useSidebarPreference } from "@/hooks/use-sidebar-preference";
 
 interface WorkspaceShellProps {
   readonly children: ReactNode;
@@ -24,9 +28,12 @@ interface WorkspaceShellProps {
 
 export function WorkspaceShell({
   children,
-  projectContext = DEFAULT_PROJECT_CONTEXT,
+  projectContext: suppliedContext,
 }: WorkspaceShellProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const pathname = usePathname() || "/dashboard";
+  const projectContext = suppliedContext ?? projectContextForPath(pathname);
+  const demo = isDemoPath(pathname);
+  const { collapsed, setCollapsed } = useSidebarPreference();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   return (
@@ -35,7 +42,7 @@ export function WorkspaceShell({
         <div className="flex min-h-screen bg-background text-foreground">
           <AppSidebar
             collapsed={collapsed}
-            onToggleCollapse={() => setCollapsed((prev) => !prev)}
+            onToggleCollapse={() => setCollapsed(!collapsed)}
             projectContext={projectContext}
           />
 
@@ -46,9 +53,16 @@ export function WorkspaceShell({
               projectContext={projectContext}
             />
 
+            {demo && (
+              <aside aria-label="Demo workspace" className="sticky top-[var(--header-height)] z-20 flex flex-wrap items-center justify-between gap-2 border-b border-warning/35 bg-warning-muted px-4 py-2 text-xs text-foreground sm:px-6">
+                <span className="flex items-center gap-2 font-medium"><FlaskConical className="size-4 text-warning" aria-hidden="true" /> Demo workspace · Sample data</span>
+                <Link href="/projects" className="font-medium underline underline-offset-4">Return to live workspace</Link>
+              </aside>
+            )}
+
             <main
               id="main-content"
-              className="mx-auto w-full max-w-[var(--content-max-width)] flex-1 px-4 py-6 sm:px-6 sm:py-8"
+              className="mx-auto min-w-0 w-full max-w-[var(--content-max-width)] flex-1 px-4 py-6 sm:px-6 sm:py-8"
             >
               {children}
             </main>

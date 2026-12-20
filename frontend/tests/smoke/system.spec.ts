@@ -65,3 +65,18 @@ test("the dashboard follows PostgreSQL readiness through an outage and recovery"
   await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
+
+test("the dashboard displays backend outage and recovers using the isolated API container", async ({ page }) => {
+  await page.goto("/dashboard");
+  await expect(page.getByRole("status")).toHaveText("Connected");
+  runCompose("stop", "api");
+  try {
+    await page.getByRole("button", { name: "Refresh status" }).click();
+    await expect(page.getByRole("status")).toHaveText("Unavailable");
+  } finally {
+    runCompose("up", "-d", "--wait", "--wait-timeout", "60", "api");
+  }
+  await refreshReadiness(page, 200);
+  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
+});

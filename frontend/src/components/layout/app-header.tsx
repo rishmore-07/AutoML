@@ -55,7 +55,7 @@ export function AppHeader({
 
       <div className="flex shrink-0 items-center gap-2">
         <Link
-          href="/projects"
+          href={projectContext.mode === "demo" ? "/demo" : "/projects"}
           title={projectSummary.description}
           className="hidden items-center gap-1.5 rounded-md border border-border bg-surface-subtle px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-border-strong hover:text-foreground md:inline-flex"
         >
