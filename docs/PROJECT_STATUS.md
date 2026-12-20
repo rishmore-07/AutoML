@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 and Phase 0.1–0.10 are signed off, and Phase 1.1 (Design System & Application Shell) is implemented and verified locally on `feat/design-system-app-shell` as of 2026-12-18. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
+Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) is implemented and verified locally on `feat/complete-product-frontend` as of 2026-12-20. Phase 2 awaits owner approval. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
 
 | Checkpoint | State |
 |---|---|
@@ -15,7 +15,8 @@ Architecture v1.1 and Phase 0.1–0.10 are signed off, and Phase 1.1 (Design Sys
 | Phase 0.9 | Verified locally. Environment configuration, CI definition, 65 passing tests, stalled-database recovery and development commands |
 | Phase 0.10 | Local foundation sign-off passed. All 65 tests and the final verification workflow passed |
 | Phase 1.1 | Implemented and verified on `feat/design-system-app-shell` (2026-12-18). Consolidated design tokens, 14 `shadcn/ui` primitives, reusable shell components, `(marketing)` & `(workspace)` route groups (`/`, `/dashboard`, `/projects`, `/settings`), collapsible sidebar, dynamic breadcrumbs, single-fetch `SystemStatusProvider`, 19 Node unit tests, and 2 Playwright Chrome E2E specs (with light/dark/collapsed/mobile screenshots) |
-| Phase 1.2–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 1.2–1.10 | Verified locally (2026-12-20). Complete isolated classification and regression demo workspaces, live empty states, typed domain contracts, corrected PowerShell verification, 28 frontend unit tests, 44 backend unit tests, six PostgreSQL tests and six Chrome tests |
+| Phases 2–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -139,3 +140,24 @@ The final `./scripts/verify.ps1 -Browser -ReuseFrontendInstall` exited `0` in 95
   - Playwright Chrome against live Next.js (`127.0.0.1:3100`) + FastAPI (`127.0.0.1:18000`) + PostgreSQL 17.12: **2/2 specs passed** (`shell.spec.ts` `6.0s` covering light/dark theme, sidebar collapse/expand, `/projects` & `/settings` nav with zero duplicate `/ready` calls, `1920/1440/1024/768/375px` zero horizontal overflow, mobile drawer + `Escape`, zero console/page errors; `system.spec.ts` `5.9s` covering DB outage/recovery) + `alembic current --check-heads` (`0001_system_metadata (head)`).
 - **Note on PowerShell 5.1:** `scripts/verify.ps1` uses .NET 6+ `RandomNumberGenerator::GetBytes` in its Postgres helper (requiring PowerShell 7 `pwsh`), so the Postgres + Chrome steps were run identically via Windows PowerShell 5.1 with `RandomNumberGenerator::Create()`.
 - **Next checkpoint:** Phase 1.2 — Dashboard and Project Workspace (awaiting owner approval).
+
+## Phase 1.2–1.10 verification (2026-12-20)
+
+The feature branch started clean from `6159120` on `main`. The frontend shares the existing shell, system client and semantic design tokens. `/demo` and its project-scoped routes use deterministic typed fixtures for a classification project (customer churn) and a regression project (housing prices). The live workspace shows verified system status and unavailable project data. The only persisted client preferences are theme and sidebar appearance.
+
+| Area | Implementation and verification evidence |
+|---|---|
+| Workspace and projects | Live onboarding, project directory and validated drafts. Sample search, filtering, project metadata and scoped navigation. Chrome checked 36 sample project routes. |
+| Datasets | Metadata-only CSV selection with size/type validation, bounded preview, profile statistics, quality/resource warnings and charts. Chrome checked invalid and valid CSV selection and an interactive feature distribution. |
+| Experiments and jobs | Validated feature/metric/preprocessing/split/resource configuration, draft review, seven job state scenarios, candidate progress, logs, retry and cancellation review. Chrome checked invalid split, valid draft, failure and completed state. |
+| Comparison and explanations | Task-specific validation rankings, held-out winner results, cost trade-offs, global and individual explanations and evaluation plots. Chrome checked latency sorting, observation selection, both task types and unavailable explanations. |
+| Assistant, registry and serving | Sample conversations and controlled approvals, immutable version metadata, model and deployment details, schema/JSON prediction validation and example requests. Chrome checked approval, registry filtering, invalid and valid JSON, and Python request code. |
+| Monitoring and preferences | Deterministic telemetry, deployment/window filters, drift, missing ground-truth and insufficient data, theme and sidebar preferences. Chrome checked empty and populated monitoring, both themes, responsive navigation and live workspace separation. |
+
+- **Verification fix:** `scripts/verify.ps1` generates independent 24-byte cryptographic random values using `RandomNumberGenerator.Create()` and encodes them with `BitConverter`. Docker mount validation parses JSON for the isolated PostgreSQL tmpfs. The standalone Windows PowerShell 5.1 PostgreSQL suite passed. Browser testing also identified stale content during partial link prefetch; disabling partial prefetch and supplying static sample parameters resolved client navigation. Test selectors were tightened for Next.js cached and streamed content.
+- **Final integrated run:** `powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1 -Browser -ReuseFrontendInstall` exited `0` in 169.29 s. A preceding fresh `npm ci` passed. ESLint, TypeScript, production-mode build (18.25 s), Ruff lint and formatting, dependency consistency, both Compose configurations, 28 frontend tests, 44 backend tests, six PostgreSQL integration tests and six Playwright Chrome tests passed (84 total). Chrome tested the classification lifecycle, regression, all 36 sample routes, shell, actual database outage/recovery and actual API outage/recovery. The complete journey had no browser page/console errors or API mutations. Tested widths were 375, 768, 1024, 1440 and 1920 px. The disposable schema remained `0001_system_metadata (head)` after recovery, and the stack cleanup passed.
+- **PowerShell 7.7.0:** `./scripts/verify.ps1 -Suite Postgres` exited `0` in 21.09 s with all six integration tests passing. `./scripts/verify.ps1 -Suite Frontend -ReuseFrontendInstall` exited `0` in 58.73 s, including repository hygiene, 28 frontend tests and a production HTTPS-targeted build (20.04 s). The existing development API and PostgreSQL containers remained healthy and the development volume retained its original creation timestamp. No disposable test containers remained.
+- **Dependencies and artifacts:** Added pinned open-source `recharts@3.11.3` and its compatible peer `react-is@19.3.1`. `npm audit` reported zero known vulnerabilities. Charts are lazily loaded and provide accessible tabular values. The passing Chrome run captured 18 actual screenshots in ignored `frontend/test-results/screenshots/`, including both themes, mobile navigation and product modules. Screenshot copies were verified by SHA-256 outside the repository.
+- **Integrity and limitations:** `PROJECT_SPEC.md` and `UI_UX_DESIGN.md` retained SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079` and `8268421BDB65F27CAED7F228EC8DEF7860733D597C3800E998349D48B6A4904E`, respectively. Resource profiles are provisional, product data and execution are illustrative, and hosted CI, native ARM64 and cloud feasibility remain future gates. Full WCAG conformance was not assessed. See [frontend routes and integration requirements](../frontend/README.md).
+
+**Sign-off:** Phase 1 is complete locally. Phase 2 requires authenticated tenant ownership, persistent projects, private dataset intake/versioning and server-side profiling before real project data can appear. Actual training, worker execution, explainability, AI, serving and telemetry remain in the approved later phases.

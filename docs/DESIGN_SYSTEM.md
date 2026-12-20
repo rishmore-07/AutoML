@@ -45,3 +45,11 @@ All colours use `oklch(...)` CSS custom properties mapped in `@theme inline` for
 - Verified at `375px`, `768px`, `1024px`, `1440px`, and `1920px` with zero horizontal page overflow.
 - Mobile (`< lg`) uses a Radix `Dialog`-backed navigation drawer (`Escape` closes, focus trapped, backdrop dimmed).
 - Desktop (`>= lg`) supports sidebar collapse (`256px` ↔ `64px`) with `Tooltip` labels, `:focus-visible` outlines, skip-to-content link, and `@media (prefers-reduced-motion: reduce)`.
+
+## 6. Phase 1 product workspace
+
+The existing shell, colours, typography, focus styles and primitives are shared between the live and demo routes. `/demo` is isolated by route namespace, uses sample project identities in the navigation context, and carries a persistent visible demo notice. Live project routes stay unavailable pending authenticated persistence. The sidebar preference is a local UI setting, independent of project data.
+
+Feature modules in `frontend/src/features/workspace/` supply panel, statistic, field and bounded scrollable table patterns. Recharts uses the semantic colour tokens, disabled animation, responsive sizing and lazy client loading. Each chart provides a labelled expandable table of its actual sample values. Dataset profile sections identify exact, approximate and sampled statistics. Status text and icons accompany colour; dialog-based forms preserve focus and distinguish validation review from real execution.
+
+The demo covers project directory, dataset profile, experiment configuration, job status, leaderboard, explainability, assistant, registry, deployment, prediction playground, monitoring and project settings. Regression and classification use applicable metrics and plots. The [frontend guide](../frontend/README.md) records routes and the data boundary.
