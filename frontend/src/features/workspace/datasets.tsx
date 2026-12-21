@@ -117,8 +117,8 @@ export function CsvSelection() {
       {reviewed && (
         <Notice>
           <p role="status">
-            File metadata validated. Upload, parsing and profiling await the
-            Phase 2 API.
+            File metadata validated. Open an authenticated private project to
+            upload and profile actual CSV data.
           </p>
         </Notice>
       )}

@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { seedLocalSession } from "./local-identity";
 
 const desktop = { width: 1440, height: 900 };
 const root = "/demo/projects/customer-churn";
@@ -53,6 +54,7 @@ test("classification demo exercises the product workflow without live mutations"
   page,
 }) => {
   test.setTimeout(240_000);
+  await seedLocalSession(page);
   const pageErrors: Error[] = [];
   const consoleErrors: string[] = [];
   const writes: string[] = [];

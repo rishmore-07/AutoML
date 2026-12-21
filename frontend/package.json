@@ -12,6 +12,7 @@
     "test:smoke": "playwright test"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.120.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.94.0",

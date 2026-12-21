@@ -21,7 +21,7 @@ export function Breadcrumbs({ items, className }: BreadcrumbsProps) {
           return (
             <li
               key={`${item.label}-${index}`}
-              className="inline-flex min-w-0 items-center gap-1.5"
+              className="inline-flex shrink-0 items-center gap-1.5"
             >
               {index > 0 ? (
                 <ChevronRight
@@ -32,7 +32,8 @@ export function Breadcrumbs({ items, className }: BreadcrumbsProps) {
               {item.href && !item.current && !isLast ? (
                 <Link
                   href={item.href}
-                  className="rounded px-1 py-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                  title={item.label}
+                  className="block max-w-40 truncate rounded px-1 py-0.5 text-muted-foreground transition-colors hover:text-foreground"
                 >
                   {item.label}
                 </Link>
@@ -40,11 +41,12 @@ export function Breadcrumbs({ items, className }: BreadcrumbsProps) {
                 <span
                   aria-current={item.current || isLast ? "page" : undefined}
                   className={cn(
-                    "truncate px-1 py-0.5",
+                    "block max-w-44 truncate px-1 py-0.5",
                     item.current || isLast
                       ? "font-medium text-foreground"
                       : "text-muted-foreground",
                   )}
+                  title={item.label}
                 >
                   {item.label}
                 </span>

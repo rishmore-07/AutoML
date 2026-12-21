@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LiveDashboard } from "@/features/workspace/overview";
+import { AuthenticatedDashboard } from "@/features/live/projects";
 
 export const metadata: Metadata = {
   title: "Workspace Overview",
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function DashboardPage() {
-  return <LiveDashboard />;
+  return <AuthenticatedDashboard />;
 }

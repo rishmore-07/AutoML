@@ -178,13 +178,14 @@ export function resolveWorkspaceNavItem(
   }
 
   const hasValidProject = projectContext.status === "selected" && projectContext.mode === "demo" && Boolean(demoProject(projectContext.projectId));
+  const liveProject = projectContext.status === "selected" && projectContext.mode === "live" && item.id === "datasets";
   const href =
     item.implemented && hasValidProject && item.projectSubpath
       ? demoPath(projectContext.projectId!, item.projectSubpath)
-      : undefined;
+      : liveProject && projectContext.projectId ? `/projects/${encodeURIComponent(projectContext.projectId)}/datasets` : undefined;
   const enabled = Boolean(href);
 
-  const availabilityLabel = enabled ? "Demo" : item.phaseLabel;
+  const availabilityLabel = enabled ? (liveProject ? "Active" : "Demo") : item.phaseLabel;
 
   return {
     item,
@@ -211,7 +212,7 @@ export function describeProjectContext(
         label: "No projects yet",
         heading: "No projects exist",
         description:
-          "Project creation and persistent storage activate in Phase 2. Explore the isolated demo to preview project-scoped modules.",
+          "Create a private project or explore the isolated sample workspace.",
         tone: "neutral",
       };
     case "none-selected":
@@ -226,7 +227,7 @@ export function describeProjectContext(
       return {
         label: context.projectName || context.projectId || "Selected project",
         heading: context.projectName || "Active project",
-        description: context.mode === "demo" ? "Sample project. Data and actions are isolated from the live workspace." : "Selected project context; live ownership verification is pending.",
+        description: context.mode === "demo" ? "Sample project. Data and actions are isolated from the live workspace." : "Selected authenticated project.",
         tone: "success",
       };
     case "forbidden":
@@ -327,7 +328,8 @@ export function buildBreadcrumbs(
     for (let index = 2; index < segments.length; index++) {
       const segment = segments[index];
       const current = index === segments.length - 1;
-      crumbs.push({ label: ROUTE_TITLES[segment] ?? segment, ...(current ? { current: true } : { href: `/${segments.slice(0, index + 1).join("/")}` }) });
+      const label = index === 3 && segments[2] === "datasets" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(segment) ? "Dataset details" : ROUTE_TITLES[segment] ?? segment;
+      crumbs.push({ label, ...(current ? { current: true } : { href: `/${segments.slice(0, index + 1).join("/")}` }) });
     }
     return crumbs;
   }

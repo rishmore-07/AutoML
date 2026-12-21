@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { seedLocalSession } from "./local-identity";
 
 const api = "http://127.0.0.1:18000";
 
@@ -26,6 +27,7 @@ async function refreshReadiness(page: Page, expected: number) {
 }
 
 test("the dashboard follows PostgreSQL readiness through an outage and recovery", async ({ page, request }) => {
+  await seedLocalSession(page);
   const pageErrors: Error[] = [];
   page.on("pageerror", (error) => pageErrors.push(error));
   expect((await page.goto("/"))?.status()).toBe(200);
@@ -39,7 +41,7 @@ test("the dashboard follows PostgreSQL readiness through an outage and recovery"
   ]);
   await expect(page.getByRole("heading", { name: "Workspace Overview" })).toBeVisible();
   expect(initialReadiness.status()).toBe(200);
-  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.locator("#system-status").getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
   await refreshReadiness(page, 200);
 
@@ -50,7 +52,7 @@ test("the dashboard follows PostgreSQL readiness through an outage and recovery"
     expect(unavailable.status()).toBe(503);
     expect((await unavailable.json()).error.code).toBe("DATABASE_UNAVAILABLE");
     await refreshReadiness(page, 503);
-    await expect(page.getByRole("status")).toHaveText("Not ready");
+    await expect(page.locator("#system-status").getByRole("status")).toHaveText("Not ready");
     await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
     await expect(page.getByText("Database unavailable", { exact: true })).toBeVisible();
   } finally {
@@ -61,22 +63,23 @@ test("the dashboard follows PostgreSQL readiness through an outage and recovery"
     timeout: 15_000,
   }).toBe(200);
   await refreshReadiness(page, 200);
-  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.locator("#system-status").getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 
 test("the dashboard displays backend outage and recovers using the isolated API container", async ({ page }) => {
+  await seedLocalSession(page);
   await page.goto("/dashboard");
-  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.locator("#system-status").getByRole("status")).toHaveText("Connected");
   runCompose("stop", "api");
   try {
     await page.getByRole("button", { name: "Refresh status" }).click();
-    await expect(page.getByRole("status")).toHaveText("Unavailable");
+    await expect(page.locator("#system-status").getByRole("status")).toHaveText("Unavailable");
   } finally {
     runCompose("up", "-d", "--wait", "--wait-timeout", "60", "api");
   }
   await refreshReadiness(page, 200);
-  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.locator("#system-status").getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
 });

@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import { seedLocalSession } from "./local-identity";
 
 const api = "http://127.0.0.1:18000";
 const screenshotDir = resolve(process.cwd(), "test-results", "screenshots");
@@ -16,6 +17,7 @@ function maybeScreenshotPath(name: string): string | null {
 test("design system shell, navigation, themes, and responsive viewports work without errors", async ({
   page,
 }) => {
+  await seedLocalSession(page);
   const pageErrors: Error[] = [];
   const consoleErrors: string[] = [];
   let readyRequests = 0;
@@ -47,7 +49,7 @@ test("design system shell, navigation, themes, and responsive viewports work wit
   await expect(
     page.getByRole("heading", { name: "Workspace Overview" }),
   ).toBeVisible();
-  await expect(page.getByRole("status")).toHaveText("Connected");
+  await expect(page.locator("#system-status").getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("Database ready", { exact: true })).toBeVisible();
 
   // Confirm Breadcrumbs, Header API pill & disabled project-scoped sidebar items

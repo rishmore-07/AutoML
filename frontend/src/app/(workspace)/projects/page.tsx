@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ProjectDirectory } from "@/features/workspace/projects";
+import { LiveProjectDirectory } from "@/features/live/projects";
 
 export const metadata: Metadata = {
   title: "Projects",
@@ -7,5 +7,5 @@ export const metadata: Metadata = {
 };
 
 export default function ProjectsPage() {
-  return <ProjectDirectory projects={[]} demo={false} />;
+  return <LiveProjectDirectory />;
 }

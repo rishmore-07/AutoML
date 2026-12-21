@@ -72,6 +72,18 @@ test("keeps project-scoped routes disabled when no project is selected or access
   }
 });
 
+test("verified live project context enables only the implemented dataset module", () => {
+  const ctx: ProjectContextState = { status: "selected", mode: "live", projectId: "1234", projectName: "Private project" };
+  const datasets = WORKSPACE_NAV_ITEMS.find(item => item.id === "datasets")!;
+  const experiments = WORKSPACE_NAV_ITEMS.find(item => item.id === "experiments")!;
+  const resolved = resolveWorkspaceNavItem(datasets, "/projects/1234/datasets", ctx);
+  assert.equal(resolved.href, "/projects/1234/datasets");
+  assert.equal(resolved.active, true);
+  assert.equal(resolved.availabilityLabel, "Active");
+  assert.equal(resolveWorkspaceNavItem(experiments, "/projects/1234", ctx).enabled, false);
+  assert.deepEqual(buildBreadcrumbs("/projects/1234/datasets/8035bbaa-019f-4fca-a1eb-b44a9833d580", ctx).at(-1), { label: "Dataset details", current: true });
+});
+
 test("builds accurate breadcrumbs for global and project-scoped paths", () => {
   assert.deepEqual(buildBreadcrumbs("/dashboard"), [
     { label: "Workspace", href: "/dashboard" },

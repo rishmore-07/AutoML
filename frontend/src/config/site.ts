@@ -51,9 +51,9 @@ export const SITE_CONFIG = {
     "A resource-aware, AI-powered machine learning engineering workspace that transforms raw tabular datasets into explainable, deployable and monitored machine learning models.",
   githubUrl: "https://github.com/rishmore-07/AutoML",
   docsUrl: "https://github.com/rishmore-07/AutoML/blob/main/README.md",
-  statusLabel: "Phase 1 · Product Frontend",
+  statusLabel: "Phase 2 · Private Data Workspace",
   phaseSummary:
-    "The Next.js workspace, FastAPI system endpoints and PostgreSQL foundation are implemented locally. Explore the sample workspace while actual dataset ingestion, training and serving are planned.",
+    "The Next.js workspace, FastAPI system endpoints and PostgreSQL foundation are implemented locally. The authenticated workspace supports persistent projects, CSV ingestion and statistical profiling. Explore sample training and serving workflows in the demo.",
 } as const;
 
 export const LANDING_NAV_LINKS = [
@@ -113,8 +113,8 @@ export const FEATURE_ITEMS: readonly FeatureItem[] = [
     title: "Intelligent dataset profiling",
     description:
       "Bounded CSV validation, DuckDB/Parquet inspection, exact missingness counts, and early data-quality warnings.",
-    status: "planned",
-    phaseLabel: "Planned · Phase 2",
+    status: "implemented",
+    phaseLabel: "Implemented locally · Phase 2",
     iconName: "database",
   },
   {

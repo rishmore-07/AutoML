@@ -59,8 +59,8 @@ export function ProjectForm({
               : "Project creation preview"}
         </DialogTitle>
         <DialogDescription>
-          Validate a project draft locally. Project storage and account
-          ownership become available in Phase 2.
+          Validate a sample project draft locally. Create persistent projects
+          in the authenticated workspace.
         </DialogDescription>
         <form onSubmit={review} className="space-y-4" noValidate>
           <Field id="project-name" label="Project name">

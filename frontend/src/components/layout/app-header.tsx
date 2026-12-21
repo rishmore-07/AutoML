@@ -2,16 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft, FolderKanban, Lock, Menu } from "lucide-react";
+import { ArrowLeft, FolderKanban, LogOut, Menu } from "lucide-react";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
 import { HeaderSystemStatusPill } from "@/components/system/system-status";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { useAuth } from "@/features/live/auth";
 import {
   DEFAULT_PROJECT_CONTEXT,
   buildBreadcrumbs,
@@ -33,10 +29,11 @@ export function AppHeader({
   const pathname = usePathname() || "/dashboard";
   const breadcrumbs = buildBreadcrumbs(pathname, projectContext);
   const projectSummary = describeProjectContext(projectContext);
+  const auth = useAuth();
 
   return (
     <header className="sticky top-0 z-30 flex h-[var(--header-height)] items-center justify-between gap-3 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85 sm:px-6">
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         <Button
           type="button"
           variant="outline"
@@ -65,21 +62,26 @@ export function AppHeader({
 
         <HeaderSystemStatusPill />
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span
-              aria-disabled="true"
-              tabIndex={0}
-              className="hidden cursor-not-allowed items-center gap-1.5 rounded-md border border-border bg-muted/60 px-2 py-1 font-mono text-[11px] text-muted-foreground xl:inline-flex"
-            >
-              <Lock className="size-3 shrink-0" aria-hidden="true" />
-              <span>Auth (Phase 2)</span>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            Account authentication is unavailable until Phase 2
-          </TooltipContent>
-        </Tooltip>
+        {auth.status === "authenticated" ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Sign out"
+            onClick={() => void auth.signOut()}
+          >
+            <LogOut className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Sign out</span>
+          </Button>
+        ) : (
+          <Button
+            asChild
+            size="sm"
+            variant="outline"
+            className="hidden sm:inline-flex"
+          >
+            <Link href="/dashboard">Sign in</Link>
+          </Button>
+        )}
 
         <Button
           asChild
