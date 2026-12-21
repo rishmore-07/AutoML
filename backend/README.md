@@ -101,4 +101,8 @@ From the repository root, run the backend unit suite and the isolated PostgreSQL
 ./scripts/verify.ps1 -Suite Postgres
 ```
 
-Verification generates separate temporary test credentials and a local identity signing secret, confirms the database uses tmpfs, and cleans up the test project and its artifact volume when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0002_workspace_datasets`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).
+Verification generates separate temporary test credentials and a local identity signing secret, confirms the database uses tmpfs, and cleans up the test project and its artifact volume when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0003_training_engine`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).
+
+## Phase 3 local training
+
+The authenticated experiments API implements a bounded synchronous training path. Use a profiled dataset with confirmed target/task; review admission, create an immutable experiment and start it once. Poll the experiment detail or job endpoint during execution. The backend supervises sequential sklearn subprocesses with a shared wall-clock deadline, a single running slot and private verified model publication. Apply Alembic head using the migration role before running the updated API. For reproducible benchmark fixtures, run `python -m tests.benchmark_training` in the backend test image. See [ML engine design](../docs/ML_ENGINE_DESIGN.md) and [resource limits](../docs/RESOURCE_MANAGEMENT.md).

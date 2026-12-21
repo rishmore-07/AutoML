@@ -53,3 +53,19 @@ In the table, `P` means `/api/v1/projects/{project_id}`. JSON is the default. Th
 | GET `P/approvals`, POST `P/approvals/{id}/decision` | Authorised list and explicit approve or reject. Server derives actor and consumes approved operations once |
 
 Use idempotency keys for asynchronous creation and approval decisions. A reused key with a different digest returns `409`. Use `401` for absent/invalid authentication, `403` or `404` for denied resources as appropriate, `413` for oversize, `422` for semantic validation, `429` for quota, and `503` for temporary unavailability. Return `{"error":{"code":"DATASET_TOO_LARGE","message":"…","request_id":"…"}}`. Bound batch size and pagination. Export actual stage and state rather than invented percentages. [Database](DATABASE_DESIGN.md), [UI routes](UI_UX_DESIGN.md)
+
+## Phase 3 local training endpoints
+
+All paths below are under `/api/v1/projects/{project_id}`, require a verified identity and enforce project ownership.
+
+| Method and relative path | Operation |
+|---|---|
+| POST `/experiments/admission` | Review typed immutable draft and provisional resource decision |
+| POST, GET `/experiments` | Create admitted draft or retrieve persisted history |
+| GET `/experiments/{experiment_id}` | Configuration, admission, execution status, candidate leaderboard, selected model and final evaluation |
+| POST `/experiments/{experiment_id}/start` | Execute once within bounded synchronous request; completed repeat returns same job |
+| GET `/jobs/{job_id}` | Persisted status, measured progress messages and results |
+| GET `/experiments/{experiment_id}/models` | Selected version metadata without filesystem paths or deserialization |
+| DELETE `/experiments/{experiment_id}` | Remove terminal experiment and its private files; retry cleanup on storage failure |
+
+Start clients should allow 135 seconds for a maximum 120-second training budget and publication overhead. Poll the detail or job endpoint while the start request is pending. Admission/configuration failures use the existing structured error envelope and request IDs; modification or rejection recommendations are recorded in admission responses. The local path uses one bounded execution and never advertises a durable queued job.

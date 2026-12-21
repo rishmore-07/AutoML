@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) was verified locally on 2026-12-20. Phase 2 (Authentication, Projects and Dataset Engine) is implemented and verified locally on `feat/auth-projects-dataset-engine` as of 2026-12-22. Phase 3 awaits owner approval. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
+Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) was verified locally on 2026-12-20. Phase 2 (Authentication, Projects and Dataset Engine) and Phase 3 (Core AutoML Training Engine) are implemented and verified locally as of 2026-12-22. Phase 3 is on `feat/core-automl-training-engine`. Phase 4 awaits owner approval. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
 
 | Checkpoint | State |
 |---|---|
@@ -17,7 +17,8 @@ Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product
 | Phase 1.1 | Implemented and verified on `feat/design-system-app-shell` (2026-12-18). Consolidated design tokens, 14 `shadcn/ui` primitives, reusable shell components, `(marketing)` & `(workspace)` route groups (`/`, `/dashboard`, `/projects`, `/settings`), collapsible sidebar, dynamic breadcrumbs, single-fetch `SystemStatusProvider`, 19 Node unit tests, and 2 Playwright Chrome E2E specs (with light/dark/collapsed/mobile screenshots) |
 | Phase 1.2–1.10 | Verified locally (2026-12-20). Complete isolated classification and regression demo workspaces, live empty states, typed domain contracts, corrected PowerShell verification, 28 frontend unit tests, 44 backend unit tests, six PostgreSQL tests and six Chrome tests |
 | Phase 2 | Verified locally (2026-12-22). Verified identity, persistent tenant-owned projects, private CSV/Parquet, stored statistical profiles, target confirmation and resource estimates. 113 tests passed, including seven actual Chrome tests. |
-| Phases 3–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 3 | Verified locally (2026-12-22). Authenticated CPU training, bounded resources, private immutable pipelines and held-out evaluation. 138 tests passed, including eight real Chrome tests. |
+| Phases 4–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -195,3 +196,28 @@ Concurrent `/health` probes completed in 1.6–2.0 ms. The configured Lightweigh
 - Final browser verification captured 27 actual screenshots, including nine Phase 2 screenshots whose copies outside the checkout were verified by SHA-256. Protected documents retained their recorded hashes: `PROJECT_SPEC.md` `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079` and `UI_UX_DESIGN.md` `8268421BDB65F27CAED7F228EC8DEF7860733D597C3800E998349D48B6A4904E`.
 
 **Sign-off:** Phase 2 satisfies the mandatory local acceptance criteria. Hosted Supabase OAuth requires owner-provided project configuration and provider authorization; private cloud object storage, hosted CI and native ARM64 runtime checks remain external gates. Phase 3 — Core AutoML Training Engine is ready for owner approval.
+
+## Phase 3 verification (2026-12-22)
+
+The branch descends from Phase 2 sign-off `0cdf82f`. Backend commit `d4dd477` implements the bounded ML engine, private experiment API, migration and deterministic tests. Frontend commit `19692cd` activates real experiment configuration, admission, execution history, candidate comparison, selected model details and held-out evaluation while retaining the isolated demo.
+
+| Area | Verified result |
+|---|---|
+| ML engine | Four classification and four regression candidates, both dummy baseline strategies, deterministic stratified/random splits, bounded sparse-compatible encoding, train-only preprocessing, validation metric ranking, fresh refit on the combined development partition and held-out final evaluation. All five benchmark fixtures produced verified private fitted pipelines. |
+| Resource controls | Explicit admission decisions, disabled Standard/Large, three-candidate maximum, 20–120 s total budget, shared local dataset/training slot and global database uniqueness, one numerical thread, 340 MiB worker RSS monitoring and 512 MiB API cgroup. Real cross-instance concurrent start, process termination and cleanup, interrupted deadline recovery and simulated storage publication failure were tested. |
+| Data and model persistence | Alembic `0003_training_engine` creates experiments, jobs, candidate results and model versions. Disposable upgrade, downgrade, reapply, schema check, runtime-role restrictions, cross-user denial and private artifact SHA-256 verification passed. Completed jobs return the same execution on repeat start. |
+| Frontend | Chrome visits both real task workflows; invalid configuration, rejected resource profile, rare-class split failure, successful training, validation leaderboard, held-out charts, persisted model details after refresh and API restart, mobile width and console checks passed. The original demo, dataset, shell and outage/recovery tests remain operational. |
+
+### Measurements
+
+See [benchmark measurements](BENCHMARKING_STRATEGY.md#phase-3-measured-training) for five bundled/generated fixtures (Iris, Diabetes, 1,000, 10,000 and 25,000 rows), stage timing, CPU, sampled scratch, artifact sizes and amortized batch prediction times. The separate authenticated runtime benchmark on 25,000 rows × 32 total fields (5.87 MB CSV) used three candidates and the dummy baseline within the real 512 MiB API container. Admission accepted with warnings, all candidates completed and the logistic winner's final F1 was 0.8437, accuracy 0.9256. Start request elapsed 36.70 s, final child RSS peaked at 251.9 MiB and the final 4,950-byte artifact passed reload verification. Authenticated job and model retrieval succeeded and the generated project was cleaned up.
+
+### Verification and sign-off
+
+- Windows PowerShell 5.1 `scripts/verify.ps1 -Browser -ReuseFrontendInstall` exited 0 in 399.86 s, with 29 frontend unit tests, 89 backend unit tests, 12 PostgreSQL integration tests and eight Playwright Chrome tests (138 total). Repository hygiene, frontend lint/typecheck/build, backend Ruff lint/format, dependency consistency, Compose validation, Alembic head and disposable cleanup passed. A preceding integrated run passed the initial 136 tests; a follow-up run stopped on a Ruff formatting failure, corrected before the final full pass.
+- PowerShell 7 `./scripts/verify.ps1 -Suite Frontend -ReuseFrontendInstall` exited 0 in 64.23 s, including all 29 unit tests and the production HTTPS-targeted build (22.63 s). The frontend dependency lock is unchanged from the prior verified clean install.
+- Hash-verified AMD64 ML installation, `pip check` and ARM64 CPython 3.12 wheel download exited 0. OSV checked all 47 pinned Python runtime/development packages with zero findings; npm audit reported zero known vulnerabilities. Native ARM64 execution remains pending. The new pins and license notices are recorded in [Third-party licenses](THIRD_PARTY_LICENSES.md).
+- The original development PostgreSQL and dataset volumes retained their creation timestamps (2026-12-17T21:54:05Z and 2026-12-21T19:07:42Z). The development migration advanced from `0002_workspace_datasets` to `0003_training_engine`, and health, readiness, authenticated local identity and frontend HTTP checks returned 200.
+- The passing Chrome run captured nine Phase 3 screenshots, including actual classification and regression configuration, validation leaderboards, selected pipeline metadata, final evaluation and mobile layout. Screenshot copies outside the repository were verified by SHA-256. `PROJECT_SPEC.md` retains SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079`; `UI_UX_DESIGN.md` retains `8268421BDB65F27CAED7F228EC8DEF7860733D597C3800E998349D48B6A4904E`.
+
+**Local sign-off:** Phase 3 meets the verified local acceptance criteria. Resource limits are conditional on configuration and observed workload. The largest tested training fixture is 25,000 rows × 32 total fields with three candidates. Standard and Large remain disabled pending independent benchmarks. Local execution uses bounded synchronous requests, and expired running records are reconciled on authorized access. Hosted OAuth, native ARM64 runtime, private cloud storage and hosted CI remain external verification gates. Phase 4 durable training infrastructure and Oracle Cloud feasibility require owner approval.

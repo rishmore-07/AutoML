@@ -9,6 +9,7 @@ The Next.js application contains a live workspace and an explicitly labelled sam
 | `/`, `/dashboard`, `/projects`, `/settings` | Landing, protected workspace, persistent private project directory, local preferences and real system/identity information |
 | `/projects/[projectId]`, `…/settings` | Verified project overview, metadata editing and deletion |
 | `/projects/[projectId]/datasets`, `…/datasets/[datasetId]` | Private CSV upload, metadata, bounded preview, actual stored profile, target confirmation and resource estimates |
+| `/projects/[projectId]/experiments`, `…/experiments/[experimentId]` | Immutable experiment configuration, admission, real training, persisted validation leaderboard, selected pipeline metadata and final evaluation |
 | `/demo` | Searchable and sortable sample project directory |
 | `/demo/projects/[projectId]` | Sample overview and activity |
 | `…/datasets`, `…/datasets/[datasetId]` | Safe CSV selection, profile, columns, quality warnings, charts and bounded preview |
@@ -25,7 +26,7 @@ Try `/demo/projects/customer-churn` for classification and `/demo/projects/housi
 
 The two sample projects supply static route parameters for the App Router. Cache Components remain enabled, with partial link prefetching disabled after Chrome verification exposed stale page content during client navigation. The live project boundary continues to resolve at request time.
 
-Phase 2 implements authenticated project and dataset ownership, private CSV upload and storage, server-side versioned profiles, target confirmation and resource estimates. `src/features/live` contains the API presentation contracts, session provider and live feature components, which reuse the existing workspace UI primitives. Training, explanations, approvals, serving and telemetry become live in their respective later backend phases.
+Phase 2 implements authenticated project and dataset ownership, private CSV upload and storage, server-side versioned profiles, target confirmation and resource estimates. `src/features/live` contains the API presentation contracts, session provider and live feature components, which reuse the existing workspace UI primitives. Phase 3 enables the private experiment training and evaluation workflow. Explanations, approvals, serving and telemetry become live in their respective later backend phases.
 
 ## Start both services
 
@@ -72,3 +73,7 @@ Remove-Item Env:NEXT_PUBLIC_API_BASE_URL
 ```
 
 `./scripts/verify.ps1 -Browser` builds a separate loopback preview and runs Playwright against a disposable API and PostgreSQL instance. The browser tests cover the full sample workflow, live workspace separation, themes, responsive navigation, and API/database outages and recovery. The verification script supports Windows PowerShell 5.1 and PowerShell 7. Use `$env:STUDIO_CAPTURE_SCREENSHOTS='1'` before verification to save actual screenshots under ignored `frontend/test-results/screenshots/`. Installed Chrome is the default browser, or set `STUDIO_BROWSER_CHANNEL=msedge`. Use `-ReuseFrontendInstall` after a verified clean install when memory is constrained. See the [testing strategy](../docs/TESTING_STRATEGY.md).
+
+## Phase 3 live experiments
+
+Select a profiled dataset with confirmed task from a private project's Experiments module. Configure the metric, inputs, preprocessing, split, candidate algorithms and budget, review admission, create the draft and start training. The pending request displays persisted stage messages through polling. The leaderboard displays candidate validation metrics and the selected model's separate final held-out evaluation. Refreshing retrieves persisted results. The demo workspace remains isolated and later deployment, AI and explanation modules retain their future-phase status.
