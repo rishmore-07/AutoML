@@ -1,10 +1,11 @@
 import asyncio
+import hashlib
 import json
 import os
 import re
 import time
 from secrets import token_hex
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic.config import Config
@@ -21,7 +22,7 @@ from app.main import create_app
 from app.repositories.system import SystemMetadataRepository
 
 pytestmark = [pytest.mark.postgres, pytest.mark.anyio]
-REVISION = "0002_workspace_datasets"
+REVISION = "0003_training_engine"
 
 
 @pytest.fixture
@@ -40,6 +41,147 @@ def workspace_settings(migrated_database, tmp_path):
 
 def identity_headers(settings, who="alice"):
     return {"Authorization": "Bearer " + issue_token(settings, who)}
+
+
+@pytest.mark.parametrize("task", ["classification", "regression"])
+async def test_persistent_training_workflow(
+    task, workspace_settings, make_client, tmp_path, monkeypatch
+):
+    alice = identity_headers(workspace_settings)
+    bob = identity_headers(workspace_settings, "bob")
+    async with make_client(create_app(workspace_settings)) as client:
+        project = (
+            await client.post("/api/v1/projects", headers=alice, json={"name": "Training fixture"})
+        ).json()["id"]
+        base = f"/api/v1/projects/{project}"
+        rows = ["feature,category,target"]
+        for index in range(120):
+            target = (
+                ("yes" if index % 10 > 4 else "no") if task == "classification" else index * 2 + 4
+            )
+            rows.append(
+                f"{index % 10 if task == 'classification' else index},group-{index % 5},{target}"
+            )
+        uploaded = await client.post(
+            base + "/datasets/upload?filename=training.csv",
+            headers=alice,
+            content="\n".join(rows).encode(),
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        dataset_id = uploaded.json()["id"]
+        dataset = f"{base}/datasets/{dataset_id}"
+        assert (await client.post(dataset + "/profile", headers=alice)).status_code == 200
+        assert (
+            await client.patch(
+                dataset + "/target", headers=alice, json={"column": "target", "task": task}
+            )
+        ).status_code == 200
+        config = {
+            "name": "Verified training",
+            "dataset_id": dataset_id,
+            "dataset_version": 1,
+            "target": "target",
+            "task": task,
+            "metric": "f1" if task == "classification" else "rmse",
+            "features": ["feature", "category"],
+            "algorithms": ["logistic", "classification_tree"]
+            if task == "classification"
+            else ["ridge", "regression_tree"],
+        }
+        experiments = base + "/experiments"
+        assert (
+            await client.post(
+                experiments + "/admission", headers=alice, json=config | {"profile": "large"}
+            )
+        ).json()["decision"] == "rejected"
+        assert (
+            await client.post(experiments, headers=alice, json=config | {"features": ["target"]})
+        ).status_code == 422
+        assert (await client.post(experiments, headers=bob, json=config)).status_code == 404
+        admission = await client.post(experiments + "/admission", headers=alice, json=config)
+        assert admission.json()["decision"].startswith("accepted"), admission.text
+        created = await client.post(experiments, headers=alice, json=config)
+        assert created.status_code == 201, created.text
+        detail = experiments + "/" + created.json()["id"]
+        assert (await client.get(detail, headers=bob)).status_code == 404
+        assert (await client.post(detail + "/start", headers=bob)).status_code == 404
+        second = await client.post(
+            experiments, headers=alice, json=config | {"name": "Second experiment"}
+        )
+        assert second.status_code == 201
+        second_id = second.json()["id"]
+        second_detail = experiments + "/" + second_id
+        running = asyncio.create_task(client.post(detail + "/start", headers=alice))
+        for _ in range(50):
+            polled = (await client.get(detail, headers=alice)).json()
+            if polled["job"] and polled["job"]["status"] == "running":
+                break
+            await asyncio.sleep(0.05)
+        assert polled["job"]["status"] == "running"
+        duplicate = await client.post(detail + "/start", headers=alice)
+        assert duplicate.status_code in (409, 429)
+        # A separate API instance has a separate in-process semaphore.
+        async with make_client(create_app(workspace_settings)) as second_client:
+            concurrent = await second_client.post(second_detail + "/start", headers=alice)
+            assert concurrent.status_code == 409, concurrent.text
+        finished = await running
+        assert finished.status_code == 200, finished.text
+        result = finished.json()
+        assert result["job"]["status"] == "completed", result
+        assert len(result["job"]["result"]["candidates"]) == 3
+        assert result["model"]["reload_verified"] is True
+        assert str(tmp_path) not in finished.text
+        job_id = result["job"]["id"]
+        pipeline_path = tmp_path / UUID(job_id).hex / "pipeline.joblib"
+        assert pipeline_path.stat().st_size == result["model"]["artifact_bytes"]
+        with pipeline_path.open("rb") as stream:
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == result["model"]["sha256"]
+        replay = await client.post(detail + "/start", headers=alice)
+        assert replay.json()["job"]["id"] == job_id
+        assert (await client.get(base + f"/jobs/{job_id}", headers=bob)).status_code == 404
+        assert (await client.get(detail + "/models", headers=bob)).status_code == 404
+        assert (await client.delete(dataset, headers=alice)).status_code == 409
+        if task == "classification":
+            from app.storage import LocalStorage
+
+            def unavailable_storage(*args):
+                raise OSError("simulated storage failure")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(LocalStorage, "create", unavailable_storage)
+                failed = await client.post(second_detail + "/start", headers=alice)
+            assert failed.status_code == 200, failed.text
+            assert failed.json()["job"]["status"] == "failed"
+            assert failed.json()["model"] is None
+        else:
+            engine = create_engine(
+                workspace_settings.database_url.get_secret_value(), hide_parameters=True
+            )
+            try:
+                with engine.begin() as connection:
+                    connection.execute(
+                        text(
+                            "INSERT INTO studio.jobs(id,experiment_id,status,slot,deadline_at,stage,logs) "
+                            "VALUES (:id,:experiment,'running',1,now()-interval '1 second','Interrupted',CAST('[]' AS jsonb))"
+                        ),
+                        {"id": uuid4(), "experiment": UUID(second_id)},
+                    )
+            finally:
+                engine.dispose()
+            interrupted = (await client.get(second_detail, headers=alice)).json()
+            assert interrupted["job"]["status"] == "interrupted"
+            assert interrupted["model"] is None
+        assert (await client.delete(second_detail, headers=alice)).status_code == 200
+    async with make_client(create_app(workspace_settings)) as client:
+        persisted = (await client.get(detail, headers=alice)).json()
+        assert persisted["model"]["sha256"] == result["model"]["sha256"]
+        assert (
+            persisted["job"]["result"]["final"]["evaluation"]["metrics"]
+            == result["job"]["result"]["final"]["evaluation"]["metrics"]
+        )
+        assert (await client.delete(detail, headers=alice)).status_code == 200
+        assert (await client.delete(base, headers=alice)).status_code == 200
+        assert not list(tmp_path.iterdir())
 
 
 async def test_workspace_real_data_tenant_isolation_and_persistence(

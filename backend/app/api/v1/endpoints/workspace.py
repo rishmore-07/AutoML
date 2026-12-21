@@ -18,6 +18,7 @@ from app.core.exceptions import DomainError
 from app.database.session import get_session
 from app.dataset_processing import recommend_target, resource_estimate
 from app.dataset_service import process, processing_slot
+from app.models.training import Experiment
 from app.models.workspace import Dataset, DatasetProfile, Project, User
 from app.schemas.workspace import (
     DatasetPage,
@@ -220,6 +221,14 @@ async def edit_project(project_id: UUID, body: ProjectPatch, session: Db, user: 
 async def delete_project(project_id: UUID, request: Request, session: Db, user: Actor):
     await lock_user(session, user)
     project = await project_for(session, user, project_id, lock=True, deleting=True)
+    if await session.scalar(
+        select(Experiment.id).where(Experiment.project_id == project_id).limit(1)
+    ):
+        raise DomainError(
+            409,
+            "EXPERIMENTS_EXIST",
+            "Delete the project's experiments before deleting its datasets.",
+        )
     datasets = (
         await session.scalars(
             select(Dataset).where(Dataset.project_id == project.id).with_for_update()
@@ -620,6 +629,12 @@ async def delete_dataset(
     project_id: UUID, dataset_id: UUID, request: Request, session: Db, user: Actor
 ):
     dataset = await dataset_for(session, user, project_id, dataset_id, lock=True, deleting=True)
+    if await session.scalar(
+        select(Experiment.id).where(Experiment.dataset_id == dataset_id).limit(1)
+    ):
+        raise DomainError(
+            409, "EXPERIMENTS_EXIST", "Delete experiments referencing this dataset before deletion."
+        )
     if active_operation(dataset, request):
         raise busy()
     dataset.status = "deleting"
