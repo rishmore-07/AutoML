@@ -36,6 +36,7 @@ import {
 import { useResource } from "./use-resource";
 import { useLiveProject } from "./project-context";
 import { LiveDatasets, LiveDatasetDetail } from "./datasets";
+import { LiveExperiments, LiveExperimentDetail } from "./experiments";
 
 export function LiveProjectForm({
   initial,
@@ -414,7 +415,7 @@ export function AuthenticatedDashboard() {
             <li>1. Create a project for your analysis.</li>
             <li>2. Upload and validate a UTF-8 CSV.</li>
             <li>3. Generate a stored profile and confirm the target.</li>
-            <li>4. Review resource estimates before future training.</li>
+            <li>4. Configure and run a resource-bounded experiment.</li>
           </ol>
         </Panel>
       </div>
@@ -466,6 +467,12 @@ export function LiveProjectView({
     ) : (
       <LiveDatasets project={p} />
     );
+  if (p.status === "active" && module === "experiments")
+    return datasetId ? (
+      <LiveExperimentDetail project={p} experimentId={datasetId} />
+    ) : (
+      <LiveExperiments project={p} />
+    );
   if (module && module !== "settings")
     return (
       <div className="space-y-5">
@@ -512,7 +519,7 @@ export function LiveProjectView({
                   ? "Retry project deletion"
                   : "Delete project"
               }
-              description="Deleting this project removes its private datasets, stored profiles and artifacts."
+              description="Remove its experiments first. Deleting this project removes its private datasets, stored profiles and artifacts."
               onDelete={remove}
             />
           </>
@@ -538,6 +545,19 @@ export function LiveProjectView({
             </div>
             <Button asChild>
               <Link href={`/projects/${p.id}/datasets`}>Open datasets</Link>
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <div>
+              <h2 className="font-semibold">Experiments</h2>
+              <p className="text-sm text-muted-foreground">
+                Configure, train and compare models on a validated dataset.
+              </p>
+            </div>
+            <Button asChild variant="outline">
+              <Link href={`/projects/${p.id}/experiments`}>
+                Open experiments
+              </Link>
             </Button>
           </div>
         </Panel>

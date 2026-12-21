@@ -178,11 +178,11 @@ export function resolveWorkspaceNavItem(
   }
 
   const hasValidProject = projectContext.status === "selected" && projectContext.mode === "demo" && Boolean(demoProject(projectContext.projectId));
-  const liveProject = projectContext.status === "selected" && projectContext.mode === "live" && item.id === "datasets";
+  const liveProject = projectContext.status === "selected" && projectContext.mode === "live" && ["datasets", "experiments"].includes(item.id);
   const href =
     item.implemented && hasValidProject && item.projectSubpath
       ? demoPath(projectContext.projectId!, item.projectSubpath)
-      : liveProject && projectContext.projectId ? `/projects/${encodeURIComponent(projectContext.projectId)}/datasets` : undefined;
+      : liveProject && projectContext.projectId ? `/projects/${encodeURIComponent(projectContext.projectId)}/${item.projectSubpath}` : undefined;
   const enabled = Boolean(href);
 
   const availabilityLabel = enabled ? (liveProject ? "Active" : "Demo") : item.phaseLabel;

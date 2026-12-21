@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { composeArgs, issueLocalToken } from "./local-identity";
 
-async function screenshot(page: Page, name: string) {
+async function screenshot(page: Page, name: string, region?: Locator) {
   if (process.env.STUDIO_CAPTURE_SCREENSHOTS !== "1") return;
   const directory = resolve(process.cwd(), "test-results", "screenshots");
   mkdirSync(directory, { recursive: true });
@@ -16,7 +16,7 @@ async function screenshot(page: Page, name: string) {
     page.getByText(/Loading (preview|profile)…/).filter({ visible: true }),
   ).toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({
+  await (region ?? page).screenshot({
     path: resolve(directory, `${name}.png`),
     animations: "disabled",
   });
@@ -260,4 +260,175 @@ test("authenticated classification and regression workspaces persist private dat
   ).toBeVisible();
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test("live classification and regression training persists the fitted model and validation leaderboard", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(240_000);
+  page.setDefaultTimeout(15_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      !/Failed to load resource: the server responded with a status of (404|422)/.test(
+        message.text(),
+      )
+    )
+      errors.push(message.text());
+  });
+  await page.goto("/dashboard");
+  await signIn(page, "alice");
+  const project = await createProject(page, "Live training verification");
+  let experimentPath = "";
+  for (const task of ["classification", "regression"] as const) {
+    await page.goto(project + "/datasets");
+    const csv = [
+      "feature,category,target",
+      ...Array.from(
+        { length: 120 },
+        (_, i) =>
+          `${task === "classification" ? i % 10 : i},group-${i % 5},${task === "classification" ? (i % 10 > 4 ? "yes" : "no") : i * 2 + 4}`,
+      ),
+    ].join("\n");
+    await upload(page, `training-${task}.csv`, csv);
+    await profileAndTarget(page, task);
+    await page.goto(project + "/experiments");
+    await page
+      .getByLabel("Training dataset")
+      .selectOption({ label: `training-${task}.csv · ${task}` });
+    await page.getByLabel("Experiment name").fill(`Real ${task} experiment`);
+    if (task === "classification") {
+      await page.getByLabel("Logistic regression", { exact: true }).uncheck();
+      await page
+        .getByLabel("Decision tree classifier", { exact: true })
+        .uncheck();
+      await page.getByRole("button", { name: "Review admission" }).click();
+      await expect(
+        page
+          .getByRole("main")
+          .getByRole("alert")
+          .filter({ hasText: "Please resolve" }),
+      ).toBeVisible();
+      await page.getByLabel("Logistic regression", { exact: true }).check();
+      await page
+        .getByLabel("Decision tree classifier", { exact: true })
+        .check();
+    }
+    await page.getByLabel("Resource profile").selectOption("large");
+    await page.getByRole("button", { name: "Review admission" }).click();
+    await expect(page.getByText("rejected", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Create experiment" }),
+    ).toBeDisabled();
+    await page.getByLabel("Resource profile").selectOption("lightweight");
+    await page.getByRole("button", { name: "Review admission" }).click();
+    await expect(
+      page.getByRole("button", { name: "Create experiment" }),
+    ).toBeEnabled();
+    await page
+      .getByRole("heading", { name: "Experiment configuration" })
+      .scrollIntoViewIfNeeded();
+    await screenshot(page, `phase3-${task}-configuration`, page.getByRole("heading",{name:"Experiment configuration",exact:true}).locator("xpath=ancestor::form[1]"));
+    await page.getByRole("button", { name: "Create experiment" }).click();
+    await expect(
+      page.getByRole("heading", { name: `Real ${task} experiment`, level: 1 }),
+    ).toBeVisible();
+    experimentPath = new URL(page.url()).pathname;
+    await page.getByRole("button", { name: "Start training" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Selected model", exact: true }),
+    ).toBeVisible({ timeout: 130_000 });
+    await expect(
+      page.getByRole("heading", { name: "Final held-out test metrics" }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("table", { name: "Validation leaderboard" })
+        .locator("tbody tr"),
+    ).toHaveCount(3);
+    await page
+      .getByRole("heading", { name: "Validation leaderboard" })
+      .scrollIntoViewIfNeeded();
+    await screenshot(page, `phase3-${task}-leaderboard`, page.getByRole("heading",{name:"Validation leaderboard",exact:true}).locator("xpath=ancestor::section[1]"));
+    await page
+      .getByRole("heading", { name: "Final held-out test metrics" })
+      .scrollIntoViewIfNeeded();
+    await screenshot(page, `phase3-${task}-evaluation`, page.getByRole("heading",{name:"Final held-out test metrics",exact:true}).locator("xpath=ancestor::section[1]"));
+    await screenshot(page, `phase3-${task}-selected-model`, page.getByRole("heading",{name:"Selected model",exact:true}).locator("xpath=ancestor::section[1]"));
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: "Selected model", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Reload verified", { exact: true }),
+    ).toBeVisible();
+    const denied = await request.get(
+      `http://127.0.0.1:18000/api/v1${experimentPath}`,
+      { headers: { Authorization: `Bearer ${issueLocalToken("bob")}` } },
+    );
+    expect(denied.status()).toBe(404);
+  }
+  await page.goto(project + "/datasets");
+  await upload(
+    page,
+    "rare-class.csv",
+    [
+      "feature,target",
+      ...Array.from({ length: 40 }, (_, i) => `${i},${i === 0 ? "yes" : "no"}`),
+    ].join("\n"),
+  );
+  await profileAndTarget(page, "classification");
+  await page.goto(project + "/experiments");
+  await page
+    .getByLabel("Training dataset")
+    .selectOption({ label: "rare-class.csv · classification" });
+  await page.getByLabel("Experiment name").fill("Insufficient class counts");
+  await page.getByRole("button", { name: "Review admission" }).click();
+  await expect(
+    page.getByRole("button", { name: "Create experiment" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Create experiment" }).click();
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(
+    page
+      .getByText(/insufficient rows or class counts/i)
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(
+    page.getByRole("heading", { name: "Selected model", exact: true }),
+  ).toHaveCount(0);
+  execFileSync("docker", [...composeArgs(), "restart", "api"], {
+    cwd: resolve(process.cwd(), ".."),
+    stdio: "inherit",
+    timeout: 40_000,
+  });
+  await expect
+    .poll(
+      async () => {
+        try {
+          return (await request.get("http://127.0.0.1:18000/health")).status();
+        } catch {
+          return 0;
+        }
+      },
+      { timeout: 30000 },
+    )
+    .toBe(200);
+  await page.goto(experimentPath);
+  await expect(
+    page.getByRole("heading", { name: "Selected model", exact: true }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
+  await screenshot(page, "phase3-mobile-evaluation");
+  expect(errors).toEqual([]);
 });

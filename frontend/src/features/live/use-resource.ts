@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "./auth";
 
 export function useResource<T>(
@@ -9,6 +9,7 @@ export function useResource<T>(
 ) {
   const { api, status, session } = useAuth();
   const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const [result, setResult] = useState<{
     resourceKey: string;
     key: string;
@@ -39,6 +40,6 @@ export function useResource<T>(
     data,
     error: resolved ? result.error : undefined,
     loading: !!path && !resolved && data === undefined,
-    refresh: () => setRevision((value) => value + 1),
+    refresh,
   };
 }
