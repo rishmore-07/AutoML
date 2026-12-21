@@ -25,6 +25,6 @@ Use PowerShell 7, Node.js 24, and Docker Desktop in Linux mode with Compose 2.24
 ./scripts/dev.ps1 -Action Status
 ```
 
-In a second terminal, run `Set-Location frontend`, `npm.cmd ci`, and `npm.cmd run dev -- --port 3000`. Open the [workspace](http://localhost:3000/dashboard). To stop, use Ctrl+C in the frontend terminal you started and run `./scripts/dev.ps1 -Action Stop` from the root. The Docker volume retains PostgreSQL data.
+For a real private workspace, first enable the [isolated local identity issuer](backend/README.md#isolated-local-sign-in) or configure Supabase authentication. In a second terminal, run `Set-Location frontend`, `npm.cmd ci`, `$env:NEXT_PUBLIC_STUDIO_LOCAL_IDENTITY='1'` for the isolated local issuer, and `npm.cmd run dev -- --port 3000`. Open the [workspace](http://localhost:3000/dashboard). The sample workspace remains available at `/demo`. To stop, use Ctrl+C in the frontend terminal you started and run `./scripts/dev.ps1 -Action Stop` from the root. The Docker named volumes retain PostgreSQL and dataset artifacts.
 
 From the repository root, `./scripts/verify.ps1 -Browser` runs the full verification with installed Chrome. `./scripts/verify.ps1` runs the automated checks without the browser. Stop your frontend dev server before a clean install in the same checkout on Windows. See the [frontend guide](frontend/README.md) for the public API origin and the [testing strategy](docs/TESTING_STRATEGY.md) for local suites, migration checks, and CI.

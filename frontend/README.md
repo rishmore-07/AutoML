@@ -6,8 +6,9 @@ The Next.js application contains a live workspace and an explicitly labelled sam
 
 | Route | Interface |
 |---|---|
-| `/`, `/dashboard`, `/projects`, `/settings` | Landing, live onboarding and status, empty live project directory, local preferences and system information |
-| `/projects/[projectId]/…` | Live project boundary. Authentication and persisted project data are unavailable until Phase 2 |
+| `/`, `/dashboard`, `/projects`, `/settings` | Landing, protected workspace, persistent private project directory, local preferences and real system/identity information |
+| `/projects/[projectId]`, `…/settings` | Verified project overview, metadata editing and deletion |
+| `/projects/[projectId]/datasets`, `…/datasets/[datasetId]` | Private CSV upload, metadata, bounded preview, actual stored profile, target confirmation and resource estimates |
 | `/demo` | Searchable and sortable sample project directory |
 | `/demo/projects/[projectId]` | Sample overview and activity |
 | `…/datasets`, `…/datasets/[datasetId]` | Safe CSV selection, profile, columns, quality warnings, charts and bounded preview |
@@ -18,13 +19,13 @@ The Next.js application contains a live workspace and an explicitly labelled sam
 | `…/deployments`, `…/deployments/[deploymentId]`, `…/monitoring` | Proposal preview, request validation, illustrative response, sample telemetry and drift |
 | `…/settings` | Sample project settings review |
 
-Try `/demo/projects/customer-churn` for classification and `/demo/projects/housing-prices` for regression. All sample records and outcomes are deterministic illustrative fixtures. Requests to the live API remain limited to its existing system endpoints. The demo never uploads data, executes jobs, creates accounts, calls an LLM, deploys a model, or sends prediction requests. Forms review drafts in memory. The only locally persisted preferences are interface preferences (theme and sidebar). CSV selection uses file metadata and never reads the file contents.
+Try `/demo/projects/customer-churn` for classification and `/demo/projects/housing-prices` for regression. All sample records and outcomes are deterministic illustrative fixtures. The demo never uploads data, executes jobs, creates projects, calls an LLM, deploys a model, or sends prediction requests. Forms review drafts in memory. Real project and dataset functions exist in `/projects`, and require a verified identity. They use typed fetch requests and server-side storage. The isolated demo remains accessible without authentication.
 
-`src/features/workspace/contracts.ts` defines project, dataset/profile, experiment, job, candidate/model, explanation, assistant/approval, deployment, prediction and monitoring presentation contracts. `catalog.ts` supplies lightweight sample project identities, `fixtures.ts` supplies typed sample results, and `route-content.tsx` resolves validated demo routes. Feature components consume these contracts. Phase 2 and later should adapt confirmed API responses to these interfaces with authenticated project ownership. Recharts and its React-compatible `react-is` peer are pinned; charts load lazily and expose matching data tables.
+`src/features/workspace/contracts.ts` defines demo presentation contracts for project, dataset/profile, experiment, job, candidate/model, explanation, assistant/approval, deployment, prediction and monitoring views. `catalog.ts` supplies lightweight sample project identities, `fixtures.ts` supplies typed sample results, and `route-content.tsx` resolves validated demo routes. Recharts and its React-compatible `react-is` peer are pinned; charts load lazily and expose matching data tables.
 
 The two sample projects supply static route parameters for the App Router. Cache Components remain enabled, with partial link prefetching disabled after Chrome verification exposed stale page content during client navigation. The live project boundary continues to resolve at request time.
 
-Phase 2 integration requires authenticated project and dataset ownership, private CSV upload and storage, server-side versioned profiles and actual resource admission. Map typed API responses and structured errors into the existing feature components, preserve explicit unavailable states, and keep demo fixtures in their separate namespace. Training, explanations, approvals, serving and telemetry become live in their respective later backend phases.
+Phase 2 implements authenticated project and dataset ownership, private CSV upload and storage, server-side versioned profiles, target confirmation and resource estimates. `src/features/live` contains the API presentation contracts, session provider and live feature components, which reuse the existing workspace UI primitives. Training, explanations, approvals, serving and telemetry become live in their respective later backend phases.
 
 ## Start both services
 
@@ -39,8 +40,13 @@ In a second terminal from the repository root:
 ```powershell
 Set-Location frontend
 npm.cmd ci
+$env:NEXT_PUBLIC_STUDIO_LOCAL_IDENTITY = '1'
 npm.cmd run dev -- --port 3000
 ```
+
+Enable the isolated local test issuer in the backend using the [local identity setup](../backend/README.md#isolated-local-sign-in). Generate a signed token via its trusted CLI and paste it into the workspace sign-in form. The local session persists within the browser tab across refresh, expires after one hour, and is cleared on sign-out or an invalid token. Backend verification of `/me` precedes private content. Test identity is rejected by production builds and backend staging/production settings.
+
+For Supabase OAuth, set `NEXT_PUBLIC_SUPABASE_URL` to the project HTTPS origin and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` to its `sb_publishable_…` key. Enable the desired GitHub or Google provider in Supabase and allow the `https://<frontend-origin>/dashboard` redirect. The SDK handles PKCE, restored sessions and renewal. The corresponding backend issuer and asymmetric signing keys must be configured. Hosted OAuth verification remains pending external configuration.
 
 Open [the dashboard](http://localhost:3000/dashboard) using `localhost` for the frontend origin. Stop your Next.js process with Ctrl+C and stop Compose with `./scripts/dev.ps1 -Action Stop` from the root. If a running Next.js process holds the SWC binary on Windows, stop the server you started before running `npm.cmd ci`, or verify from a clean local copy.
 
@@ -50,7 +56,7 @@ Open [the dashboard](http://localhost:3000/dashboard) using `localhost` for the 
 
 FastAPI allows `http://localhost:3000` in development and exposes `X-Request-ID`. If you choose another frontend origin, add only that exact origin to the backend’s `CORS_ALLOWED_ORIGINS` JSON list. The API stays bound to IPv4 loopback for local work. From the browser, `localhost:3000` and `127.0.0.1:3000` are different origins.
 
-The client uses native Fetch and validates health, readiness and metadata at runtime. Each request has a five-second timeout and is cancelled on unmount. Requests run at mount and on manual refresh. A database-outage `503` shows FastAPI as reachable with degraded readiness. The dashboard displays Database ready only after `/ready` explicitly includes `checks.database`. Project records and authentication remain pending.
+The client uses native Fetch and validates health, readiness and domain response shapes at runtime. Read requests use a five-second default timeout and cancel on unmount. Upload and profile actions have longer explicit deadlines. A database-outage `503` shows FastAPI as reachable with degraded readiness. The dashboard displays Database ready only after `/ready` explicitly includes `checks.database`. Authentication failure gates private content; API failures produce retryable feedback instead of sample data.
 
 ## Verification
 

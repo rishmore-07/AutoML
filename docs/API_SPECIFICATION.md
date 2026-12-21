@@ -16,16 +16,31 @@ Responses carry `X-Request-ID`. JSON errors put the matching ID in `error.reques
 
 Readiness can return `DATABASE_NOT_CONFIGURED` or `DATABASE_UNAVAILABLE` after API startup. PostgreSQL availability does not affect `/health`. Verify migration compatibility separately with `alembic current`.
 
+## Phase 2 application endpoints
+
+`GET /api/v1/auth/config` reports the configured identity mode. All workspace endpoints below require a verified Bearer access token. Users are resolved from issuer and subject; owner identifiers are never accepted from the client. Missing and foreign resources use the same `404` response. `P` is `/api/v1/projects/{project_id}` and `D` is `P/datasets/{dataset_id}`.
+
+| Method and path | Implemented behaviour |
+|---|---|
+| GET `/api/v1/me`, `/api/v1/me/limits` | Internal identity and configured intake/quota ceilings |
+| POST, GET `/api/v1/projects` | Create (`201`), list with bounded offset/limit, escaped name search and sorting |
+| GET, PATCH, DELETE `P` | Retrieve, edit or remove the project and its private dataset artifacts; retry pending cleanup |
+| GET `P/datasets` | Bounded dataset metadata listing |
+| POST `P/datasets/upload?filename=…` | Raw CSV request body streamed with a server-side byte limit; `201` after validation and Parquet conversion. This avoids multipart spooling before authorization. |
+| GET, DELETE `D` | Metadata or staged cleanup and removal |
+| GET `D/preview?offset=…&limit=…` | Up to 25 stored rows, long displayed cells truncated to 512 characters |
+| GET `D/download` | Private original CSV as an authenticated attachment. Original values are preserved; there is no spreadsheet export feature. |
+| GET, POST `D/profile` | Fetch stored profile or perform supervised processing and store one profile version; repeated successful POST returns the same profile |
+| GET `D/target?column=…`, PATCH `D/target` | Inspect target recommendation or explicitly confirm column and task |
+
+Upload and profiling are bounded synchronous HTTP operations backed by a supervised child process, with `validating`, `ready_for_profiling`, `profiling`, `ready`, `failed` and `deleting` states persisted. Failed intake retains a diagnostic and removes private files, with retryable deletion if cleanup fails. Duplicate project checksums return `409`; oversize requests return `413`; quota/concurrency/rate violations return `429`; invalid content returns `422`. Responses retain the request ID and use `Cache-Control: no-store`.
+
 ## Planned application endpoints
 
-In the table, `P` means `/api/v1/projects/{project_id}`. JSON is the default. Uploads use a bounded multipart stream initially. A later provider-supported resumable upload reserves an authorised private object and verifies the completed object server-side.
+In the table, `P` means `/api/v1/projects/{project_id}`. JSON is the default. The current bounded raw-CSV upload is documented above. A future provider-supported resumable upload reserves an authorised private object and verifies the completed object server-side.
 
 | Method and path | Contract |
 |---|---|
-| GET, POST `/api/v1/projects` | List or create project |
-| GET `P` | Project detail |
-| GET, POST `P/datasets` | List or submit CSV for validation and profiling. Submit returns `202` and identifiers |
-| GET `P/datasets/{id}`, `P/datasets/{id}/profile`, `P/datasets/{id}/columns` | Metadata, authenticated profile or columns |
 | GET, POST `P/experiments` | List or submit confirmed config with dataset version, target, task, metric, seed and resource profile. Submit returns `202` with experiment and job IDs |
 | GET `P/jobs/{id}`, POST `P/jobs/{id}/cancel` | Authorised status, stage and terminal error, or asynchronous cancellation |
 | GET `P/experiments/{id}`, `P/experiments/{id}/models` | Run metadata, scored leaderboard and final evaluation |

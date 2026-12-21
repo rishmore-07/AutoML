@@ -21,6 +21,12 @@ After a successful clean frontend verification against the same lockfile, `./scr
 
 The script generates random temporary credentials, clears conflicting inherited Compose credentials, verifies the test mount is tmpfs, and cleans up only the disposable Compose project. The development volume and credentials are outside the test path. Phase 0.8 separately verified committed data across API and PostgreSQL restarts with the development volume.
 
+## Phase 2 coverage
+
+The existing verification commands now also exercise local signed identity validation (invalid signature, issuer, audience, expiry, role and unsigned token rejection), production configuration isolation, asymmetric hosted-token verification against a controlled test key, strict CSV validation and actual DuckDB statistics. PostgreSQL integration covers the `0002_workspace_datasets` migration lifecycle, two identities and cross-user denial of project/dataset routes, persistence across application lifespans, duplicate and interrupted upload cleanup, target confirmation, and generated 1,000/10,000/25,000 row resource benchmarks. The generated fixtures have no external data licensing requirements.
+
+Chrome uses the trusted local identity CLI in the disposable API container to obtain test access tokens. The new browser journey performs real sign-in, project creation/editing, invalid CSV rejection, classification and regression upload/profile, target confirmation, refresh, API recreation with the isolated named artifact volume, sign-out and cross-user denial. It also checks the isolated sample workspace. Previous demo, shell and API/PostgreSQL outage tests remain in the suite. Actual screenshots are generated only when `STUDIO_CAPTURE_SCREENSHOTS=1`. Hosted OAuth and cloud storage are separate verification gates.
+
 ## Hosted CI
 
 [`ci.yml`](../.github/workflows/ci.yml) invokes the same three suite commands in separate standard Ubuntu jobs on pull requests, `main` pushes and manual dispatch. The frontend job caches npm downloads by lockfile. Each job has a timeout, and newer runs cancel superseded runs for the same event and ref. Checkout and Node setup are pinned by full commit SHA with read-only repository permission. The browser suite stays local to avoid hosted browser jobs. Hosted execution and the applicable repository usage allowance require verification after an approved push. [GitHub Actions billing and usage](https://docs.github.com/en/actions/concepts/billing-and-usage)

@@ -12,6 +12,12 @@ Limits are configurable by environment and are ceilings for the benchmark, subje
 
 Initially allow one training job globally. Enable public Lightweight only within measured limits. Keep Standard and Large private until benchmarked and approved. Train execution uses a wall-clock envelope from first attempt start, with retry and cleanup policy explicit. Keep queue wait separately visible. Reserve budget for refit, evaluation and result publication. A run can use fewer trials or candidates than the ceiling.
 
+## Phase 2 processing limits
+
+The API has one supervised CSV validation/Parquet, preview or profiling slot per API process. It rejects busy requests with `429`; it never presents an in-memory queue as durable work. Defaults are a 45 s upload deadline and 45 s processing deadline, 10 MB raw, 40 MB Parquet, 25,000 rows, 50 total fields, 8,192 characters per field, 65,536 per record, 25 preview rows, ten categories, ten histogram bins and ten correlation fields. Configuration permits stricter limits. DuckDB uses one thread, a 96 MB internal memory limit, and a 64 MB spill limit; the Compose API has a 512 MiB container limit and 1.5 CPU cap. The DuckDB limit alone is not an OS RSS guarantee. The child is killed and reaped on deadline or cancellation.
+
+Per-user defaults reserve up to raw plus Parquet ceilings under a database owner lock, with 150 MB storage, 20 dataset records, 30 projects and four upload and four profile requests per minute. Staged reservations count toward quota. Estimates report inferred feature width and dense/sparse matrix assumptions, missingness and cardinality warnings; fitting, intermediate copies, split manifests and the model itself are additional costs. Standard and Large remain future benchmark envelopes.
+
 ## Admission and isolation
 
 Evaluate CPU quota and contention, available RAM and scratch, dimensions and types, category cardinality, encoded width, sparse/dense representation, peak intermediate copies, estimator complexity, expected artifact size and remaining budget. Account for API/inference headroom, parallel children, preprocessing, and serialization. Recheck dynamic capacity at claim time. Refuse infeasible candidates with an explanation or ask the user to approve a smaller sample or budget configuration.

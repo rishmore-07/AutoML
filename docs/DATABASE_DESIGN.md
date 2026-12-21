@@ -8,12 +8,24 @@ Revision `0001_system_metadata` creates `studio.system_metadata`. It has a nonem
 
 Local bootstrap creates the `studio` schema for `studio_migrator` and grants `studio_runtime` schema usage and application-table DML. Alembic stores revisions in `public.alembic_version`, outside the runtime DML grants. The API uses a bounded async connection pool. Readiness checks connectivity only. See the [backend guide](../backend/README.md) for migration and role details.
 
+## Phase 2 schema
+
+Incremental revision `0002_workspace_datasets` depends on `0001_system_metadata`. The application uses UUID primary keys, UTC-aware timestamps and the existing separate roles.
+
+| Table | Implemented constraints and lifecycle |
+|---|---|
+| `users` | Unique issuer and subject, minimal internal identity, per-minute upload/profile counters updated under an owner row lock |
+| `projects` | Owner FK, bounded metadata, active/deleting state and indexed owner/creation lookup |
+| `datasets` | Project FK, unique generated private storage key, unique project/checksum, nonnegative raw/Parquet/reserved byte counts, immutable version-1 payload, inferred schema, processing state, diagnostic, target/task configuration, timing observations |
+| `dataset_profiles` | One versioned profile per dataset, bounded JSON statistics and metadata, cascading removal on dataset deletion |
+
+Upload reservations and quota counters commit before file streaming; the checksum and validated metadata are committed after private raw and Parquet artifacts are available. A failed upload cleans the generated directory and retains a diagnostic with zero reservation. Cleanup failures retain deleting metadata and reservation so deletion can be retried. The database and filesystem have separate transaction boundaries. Project deletion marks the project and dataset records deleting, removes their private files, then deletes the rows. Active processing cannot be deleted before its bounded deadline. Incomplete validation or profiling after abrupt interruption is recoverable by explicit retry or deletion after the deadline. Durable queue reconciliation is a later phase.
+
 ## Planned entities
 
 | Entity | Key data and constraints |
 |---|---|
-| users, projects | Unique issuer/subject, project owner, timestamps |
-| datasets, dataset_versions, dataset_profiles | Project scope, immutable raw and Parquet references, checksum, dimensions, schema, intake state and profile version |
+| dataset version lineage | Each Phase 2 upload is an immutable dataset record; future lineage and version APIs can extend the current project-scoped design |
 | experiments, candidate_results | Project, dataset version, immutable config and seed, persisted split manifest, candidate metrics, measured or estimated resources distinguished, terminal result |
 | jobs, job_attempts | Project, job type, target, status, readiness, stage, deadlines, lease, heartbeat, attempt token, cancellation, error and retry state |
 | execution_slots | Uniquely allocated global training slot, current job and attempt token, lease and reclaim information |

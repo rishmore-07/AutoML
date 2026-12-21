@@ -31,6 +31,33 @@ docker compose --env-file $dbEnv -p automl-studio -f compose.yaml run --rm migra
 
 Compose publishes only FastAPI on IPv4 loopback at port 8000. API containers reach PostgreSQL at `postgres`, with files in the Compose-managed named volume. Use `config --quiet` to keep passwords out of output. Remove conflicting `POSTGRES_DB`, `POSTGRES_PASSWORD`, `STUDIO_MIGRATION_PASSWORD`, or `STUDIO_RUNTIME_PASSWORD` from the calling process environment if the script reports them. Compose would give such variables precedence over `--env-file`.
 
+### Isolated local sign-in
+
+Phase 2 local development supports a signed, short-lived test identity from a trusted CLI. This mechanism is restricted to development/test and is rejected by staging/production. To enable it explicitly in the existing external development environment file, add the following only when no `STUDIO_AUTH_MODE` is already present. Preserve the existing database credentials.
+
+```powershell
+$dbEnv = Join-Path $env:LOCALAPPDATA 'AutoMLStudio/database.env'
+if (-not (Select-String -LiteralPath $dbEnv -Pattern '^STUDIO_AUTH_MODE=' -Quiet)) {
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $bytes = New-Object byte[] 32
+        $rng.GetBytes($bytes)
+        $secret = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+        [IO.File]::AppendAllText($dbEnv, [Environment]::NewLine + "STUDIO_AUTH_MODE=local-test`nSTUDIO_LOCAL_IDENTITY_SECRET=$secret`n")
+        [Array]::Clear($bytes, 0, $bytes.Length)
+    } finally { $rng.Dispose(); Remove-Variable secret -ErrorAction SilentlyContinue }
+}
+./scripts/dev.ps1
+```
+
+Generate one-hour `alice` or `bob` tokens from the running local service and copy directly to your clipboard. Paste into the local sign-in interface; do not paste the token into chat or source files.
+
+```powershell
+docker compose --env-file $dbEnv -p automl-studio -f compose.yaml exec -T api python -m app.core.local_identity alice | Set-Clipboard
+```
+
+For hosted Supabase Auth, configure `AUTH_MODE=supabase` and the trusted `AUTH_ISSUER=https://<project-ref>.supabase.co/auth/v1` on the deployed API, use asymmetric JWT signing keys, and configure the public frontend key and callback as described in the [frontend guide](../frontend/README.md). Configure GitHub or Google OAuth in the Supabase project and register the production redirect origin. Hosted provider configuration and verification still require owner access. No service-role key belongs in frontend configuration.
+
 ## Roles and settings
 
 On first start of a fresh volume, PostgreSQL creates the bootstrapping admin and applies the role script. `studio_migrator` owns the `studio` schema and can create the Alembic revision table in `public`. `studio_runtime` has application-table DML and schema usage. It cannot create tables in either schema or modify the Alembic revision table. Run schema upgrades explicitly using the one-shot service. The API startup leaves migrations to that command.
@@ -59,6 +86,10 @@ Process environment overrides the optional backend `.env`, which overrides defau
 
 `GET /` and `GET /api/v1/system/info` continue to return system metadata. Swagger and OpenAPI are available in development and test. The localhost frontend origin remains allowed in development, and errors preserve the existing `X-Request-ID` header.
 
+Phase 2 adds authenticated identity, project CRUD, dataset streaming upload/list/detail/preview/download/deletion, stored profile generation and target confirmation. The [API specification](../docs/API_SPECIFICATION.md#phase-2-application-endpoints) records methods and response behavior. Migration `0002_workspace_datasets` adds the tenant and dataset tables while preserving the original revision.
+
+Local dataset artifacts are persisted in a private `datasets-data` Docker volume. The API streams original CSV data, validates UTF-8 and limits, and supervises a DuckDB subprocess for Parquet and profiles. Default enabled limits are documented in [resource management](../docs/RESOURCE_MANAGEMENT.md#phase-2-processing-limits). `STORAGE_DIRECTORY` can select another private local directory. Resource settings, including `UPLOAD_MAX_BYTES`, `DATASET_MAX_ROWS`, `DATASET_MAX_COLUMNS`, `USER_STORAGE_BYTES`, `USER_DATASET_LIMIT`, and `DATASET_PROCESSING_TIMEOUT`, can be set via backend environment configuration. SQLite is not used for application persistence. Object storage adapter deployment is deferred to the cloud feasibility gate.
+
 ## Verification
 
 The locked stack adds SQLAlchemy `2.1.10`, Psycopg and Psycopg Binary `3.3.10`, Greenlet `3.5.6`, and Alembic `1.20.1`. PostgreSQL is `17.12` and Python is `3.12.16`. Runtime and dev locks verify wheel hashes on installation. Linux ARM64 wheel availability is checked separately from running the application on ARM64.
@@ -70,4 +101,4 @@ From the repository root, run the backend unit suite and the isolated PostgreSQL
 ./scripts/verify.ps1 -Suite Postgres
 ```
 
-Verification generates separate temporary test credentials, confirms the database uses tmpfs, and cleans up when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0001_system_metadata`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).
+Verification generates separate temporary test credentials and a local identity signing secret, confirms the database uses tmpfs, and cleans up the test project and its artifact volume when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0002_workspace_datasets`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).

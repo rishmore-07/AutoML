@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) is implemented and verified locally on `feat/complete-product-frontend` as of 2026-12-20. Phase 2 awaits owner approval. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
+Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) was verified locally on 2026-12-20. Phase 2 (Authentication, Projects and Dataset Engine) is implemented and verified locally on `feat/auth-projects-dataset-engine` as of 2026-12-22. Phase 3 awaits owner approval. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
 
 | Checkpoint | State |
 |---|---|
@@ -16,7 +16,8 @@ Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product
 | Phase 0.10 | Local foundation sign-off passed. All 65 tests and the final verification workflow passed |
 | Phase 1.1 | Implemented and verified on `feat/design-system-app-shell` (2026-12-18). Consolidated design tokens, 14 `shadcn/ui` primitives, reusable shell components, `(marketing)` & `(workspace)` route groups (`/`, `/dashboard`, `/projects`, `/settings`), collapsible sidebar, dynamic breadcrumbs, single-fetch `SystemStatusProvider`, 19 Node unit tests, and 2 Playwright Chrome E2E specs (with light/dark/collapsed/mobile screenshots) |
 | Phase 1.2–1.10 | Verified locally (2026-12-20). Complete isolated classification and regression demo workspaces, live empty states, typed domain contracts, corrected PowerShell verification, 28 frontend unit tests, 44 backend unit tests, six PostgreSQL tests and six Chrome tests |
-| Phases 2–10 | Pending, including early OCI feasibility at Phase 4.1 |
+| Phase 2 | Verified locally (2026-12-22). Verified identity, persistent tenant-owned projects, private CSV/Parquet, stored statistical profiles, target confirmation and resource estimates. 113 tests passed, including seven actual Chrome tests. |
+| Phases 3–10 | Pending, including early OCI feasibility at Phase 4.1 |
 
 ## Workspace and integrity
 
@@ -161,3 +162,36 @@ The feature branch started clean from `6159120` on `main`. The frontend shares t
 - **Integrity and limitations:** `PROJECT_SPEC.md` and `UI_UX_DESIGN.md` retained SHA-256 `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079` and `8268421BDB65F27CAED7F228EC8DEF7860733D597C3800E998349D48B6A4904E`, respectively. Resource profiles are provisional, product data and execution are illustrative, and hosted CI, native ARM64 and cloud feasibility remain future gates. Full WCAG conformance was not assessed. See [frontend routes and integration requirements](../frontend/README.md).
 
 **Sign-off:** Phase 1 is complete locally. Phase 2 requires authenticated tenant ownership, persistent projects, private dataset intake/versioning and server-side profiling before real project data can appear. Actual training, worker execution, explainability, AI, serving and telemetry remain in the approved later phases.
+
+## Phase 2 verification (2026-12-22)
+
+The local implementation is complete. The branch descends from Phase 1 sign-off `9dda0d2`. Backend commit `3f6724a` and frontend commit `db8e79e` implement the following verified functionality.
+
+| Area | Implementation and evidence |
+|---|---|
+| Authentication and ownership | Supabase-compatible asymmetric JWT verification, explicit issuer/audience/expiry and role validation, short-lived JWKS cache and PKCE browser SDK. A separate local-only signed issuer provides two test identities. Tests reject invalid/expired tokens and deployment-mode local identity. Every project, dataset, download, profile and target endpoint enforces the verified owner; cross-user regression tests passed. |
+| PostgreSQL | Alembic revision `0002_workspace_datasets` adds `users`, `projects`, `datasets`, `dataset_profiles`. Disposable upgrade/downgrade/reapply, role constraints and schema consistency passed. The authorized local development database advanced from `0001_system_metadata` to `0002_workspace_datasets` while retaining the original `automl-studio_postgres-data` volume (created 2026-12-17T21:54:05Z). |
+| Project and private dataset APIs | Authenticated project CRUD, bounded search/pagination, scoped dataset listing and immutable intake, original download, bounded Parquet preview, stored profiling, target recommendation and explicit task confirmation. Upload reserves quota before reading bytes. Oversize, malformed, duplicate and interrupted uploads and cross-user access are tested; failed file cleanup retains a retryable diagnostic. See [API specification](API_SPECIFICATION.md#phase-2-application-endpoints). |
+| Storage and profiling | Non-root API uses a private named artifact volume and generated storage keys. Strict bounded CSV validation, DuckDB conversion to Parquet, exact missing/distinct/duplicate counts and numeric summaries, approximate quartiles, capped categories, histogram bins and correlation fields. Profiles include type, quality and target findings, plus dense/sparse feature-width and memory estimates. API recreation retained both raw and processed objects. |
+| Frontend | Actual sign-in, tenant-owned projects, CSV intake, dataset preview, classification and regression profiling, and target/task confirmation use typed backend data. Browser refresh and API recreation preserve the confirmed values. The isolated sample routes and future-phase interfaces remain available. Real workspace responsive widths of 375, 768, 1024, 1440 and 1920 px passed without horizontal page overflow. |
+
+### Measured intake and profiling
+
+The local Docker Desktop Linux AMD64 engine exposes 12 CPU threads and 7.376 GiB of memory. The tested runtime API is limited to 1.5 CPU and 512 MiB. Processing uses one supervised subprocess slot, a 96 MB DuckDB memory ceiling and 64 MB spill ceiling. These measurements are for deterministic synthetic inputs in the disposable integration environment and include ASGI request overhead rather than internet transfer time. Subprocess peak RSS is measured independently of the API and database.
+
+| Rows × fields | Raw bytes | Parquet bytes | Upload request (s) | Validation / conversion (s) | Profile (s) | Peak child RSS (KiB) | Scratch bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 × 8 | 38,210 | 6,771 | 0.7566 | 0.0094 / 0.1122 | 0.1563 | 119,268 | 39,212 |
+| 10,000 × 16 | 700,162 | 91,326 | 1.1178 | 0.1226 / 0.3703 | 0.3012 | 121,188 | 710,164 |
+| 25,000 × 50 | 9,795,441 | 359,952 | 5.1187 | 1.1748 / 3.2438 | 1.1381 | 150,372 | 9,820,443 |
+
+Concurrent `/health` probes completed in 1.6–2.0 ms. The configured Lightweight ceilings are 10 MB raw, 25,000 rows, 50 fields, 40 MB Parquet, 8,192 field characters, 65,536 record characters and 25 preview rows. Upload and processing deadlines are each 45 s. The widest fixture approached the byte ceiling; data-dependent resource rejection remains possible. Per-user defaults are 150 MB reserved/committed storage, 20 dataset records, 30 projects, and four uploads and four profiles per minute. Standard and Large remain future benchmark envelopes. [Resource management](RESOURCE_MANAGEMENT.md#phase-2-processing-limits)
+
+### Verification and sign-off
+
+- Clean `npm ci` completed earlier against the final frontend lock. Windows PowerShell 5.1 unified verification `scripts/verify.ps1 -Browser -ReuseFrontendInstall` exited 0 in 221.67 s: 29 frontend unit tests, 67 backend unit tests, ten PostgreSQL integration tests, seven Playwright Chrome tests (113 total). ESLint, TypeScript, Ruff, production-mode local build, dependency consistency, migration consistency and repository hygiene passed. Chrome covered all 36 demo project routes, real classification/regression data, two identities, persistence through API recreation, and API/PostgreSQL outage and recovery. A previous run was interrupted by Docker manually being paused; the final uninterrupted run passed all seven browser tests and cleaned its disposable resources.
+- PowerShell 7.7.0 frontend verification exited 0 in 43.94 s, including a representative HTTPS production build (15.92 s). A separate production build with the local identity flag enabled correctly rejected the configuration (exit 1). The actual local development API and PostgreSQL are healthy, and `/health`, `/ready` and authenticated `/api/v1/me` returned 200 following migration. The local Next.js development frontend returned HTTP 200 at `http://localhost:3000/dashboard`. The generated development signing secret is stored solely in the external environment file, and the ignored frontend environment contains only the public loopback origin and local identity flag.
+- Dependency checks: npm audit reported zero known vulnerabilities and the OSV check returned zero findings for 41 pinned Python packages. Hash-verified AMD64 installation and ARM64 wheel downloads passed for the runtime dependencies. The ARM64 download also included an optional dependency subsequently removed from the lock; all retained pins were unchanged. Native ARM64 execution is still pending. See [third-party licenses](THIRD_PARTY_LICENSES.md).
+- Final browser verification captured 27 actual screenshots, including nine Phase 2 screenshots whose copies outside the checkout were verified by SHA-256. Protected documents retained their recorded hashes: `PROJECT_SPEC.md` `2AE05A3B2949E161B97AD60921139876917625B4708CAF249085B1C543403079` and `UI_UX_DESIGN.md` `8268421BDB65F27CAED7F228EC8DEF7860733D597C3800E998349D48B6A4904E`.
+
+**Sign-off:** Phase 2 satisfies the mandatory local acceptance criteria. Hosted Supabase OAuth requires owner-provided project configuration and provider authorization; private cloud object storage, hosted CI and native ARM64 runtime checks remain external gates. Phase 3 — Core AutoML Training Engine is ready for owner approval.
