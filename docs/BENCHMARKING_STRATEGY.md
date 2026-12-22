@@ -81,6 +81,8 @@ The client interval includes queue wait, polling, final detail retrieval and fiv
 
 Fixed overhead dominates these small jobs. Each run used five isolated Python subprocesses (split, baseline, two candidates, final refit). Startup overhead is child wall time less measured stage time, so it includes interpreter/import costs, launch, IPC and exit. The average per-child overhead was approximately 3.9–5.0 s. The fit and stage CPU observations support investigating reusable isolation mechanisms in a later approved milestone. Current process isolation and immutable split behavior are preserved. Single runs describe local behavior with host contention and do not support a comparative speed claim.
 
+The successful benchmark runs preceded the final preparation-stage headroom adjustment from 12 to 20 seconds, which arose after a later busy-host Chrome failure. The completed benchmark measurements use the earlier tighter stage budget. The final configuration retains the same cumulative training deadline and final-refit reserve.
+
 The zero-F1 synthetic dummy baseline is consistent with `DummyClassifier(strategy="prior")`, which predicts the most frequent class, and binary F1 for positive label `yes`. Training/validation class counts were 444/156 and 148/52 (1,000 rows), and 11,228/3,772 and 3,743/1,257 (25,000 rows), ordered `no`/`yes`. Predicting only the majority class yields zero recall and F1 for the positive label, undefined precision (represented as null), and validation accuracies 0.740 and 0.7486. Iris uses macro averaging across three balanced classes. Hyperparameters and metrics were preserved.
 
 ### Responsive API and resource consumption

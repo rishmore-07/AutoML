@@ -20,3 +20,8 @@ Owner instruction dated 2026-12-17 approved Architecture v1.1 and the OCI prefer
 | D14 Oracle feasibility ahead of feature expansion | Approved checkpoint | Run immediately after initial pipelines and durable worker. Provisioning requires a separate approval |
 
 [Architecture](ARCHITECTURE.md) · [Deployment](DEPLOYMENT.md) · [Project status](PROJECT_STATUS.md)
+## Phase 4 implementation decisions
+
+- Use the existing PostgreSQL jobs table with owner-scoped idempotency, a transaction-protected queue capacity, FIFO claiming, a global active-slot index and attempt-level lease fencing. Retain completed Phase 3 artifact references.
+- Implement a shared single-host Linux filesystem lifetime guard alongside PostgreSQL to prevent reclaiming a job while the prior child computation may be alive. A different unconfirmed guard identity quarantines the slot. Hosted deployment must use one host and shared private persistent storage.
+- Charge all retries and backoff against the deadline established on the first claim. Bound attempts and retry temporary infrastructure failures only. Retain the Phase 3 ML evaluation protocol. Standard/Large and public cloud release remain separate owner-approved gates.
