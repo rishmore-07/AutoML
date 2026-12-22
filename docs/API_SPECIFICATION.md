@@ -69,3 +69,21 @@ All paths below are under `/api/v1/projects/{project_id}`, require a verified id
 | DELETE `/experiments/{experiment_id}` | Remove terminal experiment and its private files; retry cleanup on storage failure |
 
 Start clients should allow 135 seconds for a maximum 120-second training budget and publication overhead. Poll the detail or job endpoint while the start request is pending. Admission/configuration failures use the existing structured error envelope and request IDs; modification or rejection recommendations are recorded in admission responses. The local path uses one bounded execution and never advertises a durable queued job.
+
+## Phase 4 asynchronous training
+
+The Phase 4 start route supersedes the Phase 3 synchronous behaviour. `POST /api/v1/projects/{project_id}/experiments/{experiment_id}/start` validates the stored configuration, dataset version and admission, then commits a queued job and returns HTTP 202 with its identifier and persisted state. The optional `Idempotency-Key` header is scoped to the owner and experiment configuration. Conflicting use, including a different explicit key for an already-keyed execution, returns 409. Repeating start with the same key or without an explicit key returns the existing execution, including after completion. A migrated Phase 3 job can bind its first explicit key on replay. Queue capacity exhaustion returns 429.
+
+| Method and project-relative path | Operation |
+|---|---|
+| GET `/jobs` | Bounded owner-scoped job history |
+| GET `/jobs/{job_id}` | State, stage, logs, candidate snapshots, attempt count, heartbeat, ready/deadline timestamps, failure and elapsed execution |
+| POST `/jobs/{job_id}/cancel` | Cancel queued/retry work or request cancellation of active computation and return the updated experiment |
+| GET `/experiments/{experiment_id}` | Persisted job snapshot, candidate leaderboard and published model |
+| GET `/experiments/{experiment_id}/models` | Owner-scoped immutable model metadata |
+
+Clients poll authenticated endpoints about every 1.5–2 seconds, slowing after transient errors. Terminal jobs stop polling. A queued job remains available when the browser closes. Local test identity may need reauthentication. Active experiments cannot be deleted or have their underlying target changed until execution terminates. Repeating cancellation after terminal completion leaves the committed result intact.
+
+## Phase 5 authenticated endpoints
+
+Existing experiment admission/creation accepts `strategy` (`quick` or `optimised`), `sampler` (`random` or `tpe`), `trial_budget` (1–5) and `cv_folds` (2–3). Defaults preserve legacy Quick Training. Existing start, job-read and cancellation apply the same durable queue. `GET /projects/{project_id}/experiments/{experiment_id}/trials` returns at most five observations and the budget. Append `/{number}` for one trial. `GET` and `POST /projects/{project_id}/experiments/{experiment_id}/explanations` list and submit bounded explanation jobs, with model UUID, method, sample/background sizes, seed and budget. POST returns 202, identical completed or active configurations are reused, and supported method/dimension/queue checks apply. `GET .../explanations/{job_id}/result` reads a completed artifact after checksum and size validation. The generic job endpoint and cancel endpoint support both job types. Ownership checks cover experiment, model, job and artifact metadata; no arbitrary paths or model uploads are accepted.

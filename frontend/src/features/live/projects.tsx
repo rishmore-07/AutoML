@@ -36,7 +36,7 @@ import {
 import { useResource } from "./use-resource";
 import { useLiveProject } from "./project-context";
 import { LiveDatasets, LiveDatasetDetail } from "./datasets";
-import { LiveExperiments, LiveExperimentDetail } from "./experiments";
+import { LiveExperiments, LiveExperimentDetail, LiveExplanations } from "./experiments";
 
 export function LiveProjectForm({
   initial,
@@ -473,6 +473,8 @@ export function LiveProjectView({
     ) : (
       <LiveExperiments project={p} />
     );
+  if (p.status === "active" && module === "explainability")
+    return <LiveExplanations project={p} />;
   if (module && module !== "settings")
     return (
       <div className="space-y-5">
@@ -559,6 +561,13 @@ export function LiveProjectView({
                 Open experiments
               </Link>
             </Button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+            <div>
+              <h2 className="font-semibold">Explainability</h2>
+              <p className="text-sm text-muted-foreground">Inspect global and individual explanations for completed model versions.</p>
+            </div>
+            <Button asChild variant="outline"><Link href={`/projects/${p.id}/explainability`}>Open explainability</Link></Button>
           </div>
         </Panel>
       )}

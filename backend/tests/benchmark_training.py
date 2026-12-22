@@ -109,7 +109,7 @@ async def benchmark(name, frame, task, features, schema):
             raise RuntimeError(f"Benchmark failed: {name}")
 
 
-async def main():
+def fixtures():
     for name, data, task in [
         ("Iris", load_iris(), "classification"),
         ("Diabetes", load_diabetes(), "regression"),
@@ -117,7 +117,7 @@ async def main():
         features = [f"x{i}" for i in range(data.data.shape[1])]
         frame = pd.DataFrame(data.data, columns=features)
         frame["target"] = data.target
-        await benchmark(name, frame, task, features, dict.fromkeys(features, "numerical"))
+        yield name, frame, task, features, dict.fromkeys(features, "numerical")
     for rows, count, task in [
         (1000, 5, "classification"),
         (10000, 15, "regression"),
@@ -133,13 +133,18 @@ async def main():
         frame.loc[::19, "x0"] = np.nan
         frame["category"] = [f"group-{i % 251}" for i in range(rows)]
         frame.loc[::23, "category"] = None
-        await benchmark(
+        yield (
             f"Synthetic {rows}",
             frame,
             task,
             features + ["category"],
             dict.fromkeys(features, "numerical") | {"category": "categorical"},
         )
+
+
+async def main():
+    for fixture in fixtures():
+        await benchmark(*fixture)
 
 
 if __name__ == "__main__":

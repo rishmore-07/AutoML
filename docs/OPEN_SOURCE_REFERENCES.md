@@ -12,3 +12,9 @@ Upstream sources were reviewed for architectural patterns and scope. AutoML Stud
 | MLJAR Supervised | Modes expose different budget, preprocessing, validation and explainability choices. The API documents persisted runs and per-model time taking precedence over total time. The source distinguishes admission, validation and budget errors. [Python API](https://supervised.mljar.com/api/), [modes](https://supervised.mljar.com/features/modes/), [orchestrator](https://github.com/mljar/mljar-supervised/blob/master/supervised/base_automl.py) | Reporting reference. Defer broad feature discovery, hill climbing and stacks |
 
 Resolve source branches to the version and commit used in any later benchmark. Review the [license register](THIRD_PARTY_LICENSES.md) before redistribution. Benchmark results and package pins are pending.
+
+## Phase 5 selected references
+
+- [Optuna documentation](https://optuna.readthedocs.io/en/stable/) describes seeded samplers, study objectives and intermediate pruning. Optuna is used only within supervised optimised worker stages.
+- [SHAP LinearExplainer](https://shap.readthedocs.io/en/stable/generated/shap.LinearExplainer.html) and [TreeExplainer](https://shap.readthedocs.io/en/stable/generated/shap.TreeExplainer.html) document the supported explanation approaches and output interpretation.
+- [FLAML AutoML reference](https://microsoft.github.io/FLAML/docs/reference/automl/automl/) describes bounded native search. FLAML is isolated in a separate comparator image with no production runtime dependency.

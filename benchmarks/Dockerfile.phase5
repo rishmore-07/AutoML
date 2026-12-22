@@ -1,0 +1,11 @@
+ARG BASE_IMAGE=automl-studio-backend:phase5-test
+FROM ${BASE_IMAGE}
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1=14.2.0-19 \
+    && dpkg-query -W libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements-phase5.txt /tmp/requirements-phase5.txt
+RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/requirements-phase5.txt \
+    && python -m pip check
+USER 10001:10001

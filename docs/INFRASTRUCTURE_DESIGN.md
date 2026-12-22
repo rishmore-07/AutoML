@@ -21,3 +21,7 @@ Phase 2 adds a separate named `datasets-data` volume mounted at `/var/lib/studio
 ## Published ARM64 package evidence
 
 Package indexes show example Linux ARM64 wheels for CPython 3.12 in [scikit-learn](https://pypi.org/project/scikit-learn/#files), [DuckDB](https://pypi.org/project/duckdb/2.0.0/#files), and [SHAP](https://pypi.org/project/shap/#files), and a Linux ARM64 Python wheel for [XGBoost](https://pypi.org/project/xgboost/#files). These are upstream availability checks. A complete compatible set of pinned wheels, the transitive dependencies, native image execution, and artifact portability remain to be verified.
+
+## Phase 4 local and hosted topology
+
+Local Compose runs PostgreSQL, API, independent worker and one-shot migrator. API and worker share one private named volume, have separate 512 MiB limits and use bounded DB pools. The worker has no published port, runs as UID 10001 and uses an independent health probe and restart policy. Database-intensive intake and training are mutually exclusive through the shared directory lifetime guard. HTTP reads and queue submission stay independent. The [hosted Compose draft](../compose.hosted.yaml) uses private persistent block storage, verified TLS to managed PostgreSQL and an optional loopback HTTPS proxy. See [feasibility research and owner actions](DEPLOYMENT.md#phase-41-feasibility-research--22-december-2026).

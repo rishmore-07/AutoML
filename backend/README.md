@@ -77,6 +77,16 @@ Changing the environment file does not rotate credentials on an initialized volu
 | `DATABASE_CONNECT_TIMEOUT` | 5 s | Psycopg connection timeout |
 | `DATABASE_POOL_RECYCLE` | 1,800 s | Recycle older connections at checkout |
 | `DATABASE_STATEMENT_TIMEOUT` | 5,000 ms | PostgreSQL statement timeout |
+| `AUTH_MODE`, `AUTH_ISSUER`, `LOCAL_IDENTITY_SECRET` | `disabled`, unset, unset | Identity provider mode, trusted public issuer and secret local-only signing key |
+| `STORAGE_DIRECTORY` | `/var/lib/studio/datasets` | Private storage location |
+| `UPLOAD_MAX_BYTES`, `PARQUET_MAX_BYTES` | 10,000,000 / 40,000,000 | Raw upload and processed file ceilings |
+| `DATASET_MAX_ROWS`, `DATASET_MAX_COLUMNS` | 25,000 / 50 | Public Lightweight intake dimensions |
+| `DATASET_MAX_FIELD_CHARS`, `DATASET_MAX_ROW_CHARS` | 8,192 / 65,536 | CSV field and record limits |
+| `USER_STORAGE_BYTES`, `USER_DATASET_LIMIT`, `USER_PROJECT_LIMIT` | 150,000,000 / 20 / 30 | Tenant storage and record quotas |
+| `UPLOAD_REQUESTS_PER_MINUTE`, `PROFILE_REQUESTS_PER_MINUTE` | 4 / 4 | Per-user intake and profile rate limits |
+| `DATASET_PROCESSING_TIMEOUT`, `DATASET_UPLOAD_TIMEOUT` | 45 s each | Bounded processing and intake |
+| `PROFILING_MEMORY_MB`, `PROFILING_SCRATCH_MB` | 96 / 64 | Profiling memory and spill limits |
+| `PROFILE_CATEGORIES`, `PROFILE_HISTOGRAM_BINS`, `PROFILE_CORRELATION_WIDTH` | 10 each | Profile result bounds |
 
 Process environment overrides the optional backend `.env`, which overrides defaults. Compose supplies development values explicitly. For staging and production, both FastAPI and the Alembic runner require a database URL with credentials, a non-local host, and `sslmode=verify-full`. Use the trusted libpq CA or pass `sslrootcert` to the mounted CA path. Alembic needs database settings for the migration role. API CORS settings do not apply to Alembic. Verify provider connection quotas, Alembic DDL access, and pooler compatibility before production use. See [infrastructure](../docs/INFRASTRUCTURE_DESIGN.md).
 
@@ -101,8 +111,53 @@ From the repository root, run the backend unit suite and the isolated PostgreSQL
 ./scripts/verify.ps1 -Suite Postgres
 ```
 
-Verification generates separate temporary test credentials and a local identity signing secret, confirms the database uses tmpfs, and cleans up the test project and its artifact volume when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0003_training_engine`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).
+Verification generates separate temporary test credentials and a local identity signing secret, confirms the database uses tmpfs, and cleans up the test project and its artifact volume when finished. The integration suite checks the database name, host, and identities before touching the schema. It confirms one head at `0004_durable_training`, compares ORM metadata with `alembic check`, and exercises downgrade and reapply exclusively in the test stack. See the [testing strategy](../docs/TESTING_STRATEGY.md).
 
 ## Phase 3 local training
 
-The authenticated experiments API implements a bounded synchronous training path. Use a profiled dataset with confirmed target/task; review admission, create an immutable experiment and start it once. Poll the experiment detail or job endpoint during execution. The backend supervises sequential sklearn subprocesses with a shared wall-clock deadline, a single running slot and private verified model publication. Apply Alembic head using the migration role before running the updated API. For reproducible benchmark fixtures, run `python -m tests.benchmark_training` in the backend test image. See [ML engine design](../docs/ML_ENGINE_DESIGN.md) and [resource limits](../docs/RESOURCE_MANAGEMENT.md).
+Phase 3 introduced a bounded synchronous training path, subsequently replaced by Phase 4 durable submission. Use a profiled dataset with confirmed target/task, review admission and create an immutable experiment. For reproducible standalone engine benchmark fixtures, run `python -m tests.benchmark_training` in the backend test image. See [ML engine design](../docs/ML_ENGINE_DESIGN.md) and [resource limits](../docs/RESOURCE_MANAGEMENT.md).
+
+## Phase 4 durable training
+
+Run `./scripts/dev.ps1` from the repository root. It builds the API and worker image, applies `0004_durable_training` using the separate migration role, and starts PostgreSQL, API and worker. Local training now returns HTTP 202 with a durable job identifier. The worker independently claims and executes the request. Verify or stop the development stack using `./scripts/dev.ps1 -Action Status` or `-Action Stop`. On Windows the script materializes the source-only build context in a temporary directory to avoid synchronized-file reparse errors. Existing named volumes and external credentials are retained.
+
+Run `./scripts/verify.ps1 -Browser` for disposable integration and Chrome verification and `./scripts/benchmark-durable.ps1` for comparable datasets, two workers and a full-stack restart. Append `-Quick` to exercise the Iris and Diabetes pipelines, competing processing requests, and checksum and metric verification after full restart. Local aggregate diagnostics are available via `docker compose --env-file <external-env> exec -T worker python -m app.training.diagnostics`. Worker processes are single-host and share the exact same private storage directory.
+
+### Queue and deployment environment inventory
+
+The existing settings table above covers base API, database and local auth configuration. The following settings extend those values. Process variables are in `backend/.env.example` for direct development. Compose overrides belong in the existing external local database environment or the external copy of `infrastructure/hosted.env.example`. Values are non-secret unless indicated.
+
+| Backend variable | Compose override (where applicable) | Default / role |
+|---|---|---|
+| `QUEUE_CAPACITY` | `STUDIO_QUEUE_CAPACITY` | 20 nonterminal jobs globally, optional |
+| `USER_QUEUE_LIMIT` | `STUDIO_USER_QUEUE_LIMIT` | 3 nonterminal jobs per account, optional |
+| `WORKER_ID` | Worker process environment | Generated hostname and unique suffix, optional |
+| `WORKER_MAX_ATTEMPTS` | `STUDIO_WORKER_MAX_ATTEMPTS` | 2 total attempts stored at submission, optional |
+| `WORKER_POLL_SECONDS` | `STUDIO_WORKER_POLL_SECONDS` | 0.5 s minimum idle poll, optional |
+| `WORKER_HEARTBEAT_SECONDS` | `STUDIO_WORKER_HEARTBEAT_SECONDS` | 1 s, optional |
+| `WORKER_LEASE_SECONDS` | `STUDIO_WORKER_LEASE_SECONDS` | 10 s, at least three heartbeat intervals, optional |
+| `WORKER_RETRY_SECONDS` | `STUDIO_WORKER_RETRY_SECONDS` | 2 s backoff, optional |
+| `WORKER_RSS_MB` | `STUDIO_WORKER_RSS_MB` | 340 MiB maximum monitored child RSS, optional |
+| `WORKER_SCRATCH_MB` | `STUDIO_WORKER_SCRATCH_MB` | 64 MiB sampled work directory ceiling, optional |
+| `STORAGE_DIRECTORY` | Shared volume mount | `/var/lib/studio/datasets`, required consistent mount |
+| `STUDIO_BACKEND_BUILD_CONTEXT` | Script-managed | Temporary source context, optional |
+| `STUDIO_API_MEMORY`, `STUDIO_WORKER_MEMORY` | Hosted only | 512m each, optional, with verified headroom above child RSS |
+| `STUDIO_PLATFORM` | Hosted only | linux/arm64, optional |
+| `STUDIO_ARTIFACT_DIRECTORY` | Hosted only | Required persistent private host directory |
+| `STUDIO_DATABASE_CA_FILE` | Hosted only | Required trusted public CA file, read-only mount |
+| `DATABASE_URL` | Hosted only | Required secret runtime-role verified-TLS DSN |
+| `STUDIO_MIGRATION_DATABASE_URL` | Hosted only | Required secret separate migration-role verified-TLS DSN |
+| `AUTH_ISSUER`, `CORS_ALLOWED_ORIGINS` | Hosted API | Required public HTTPS issuer and exact frontend origins |
+| `STUDIO_API_HOST`, `STUDIO_PROXY_IMAGE` | Hosted optional proxy | localhost and versioned Caddy image by default |
+| `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Frontend environment | Public hosted configuration, required for hosted login |
+| `NEXT_PUBLIC_STUDIO_LOCAL_IDENTITY` | Frontend environment | 0 default, 1 restricted to local development/test |
+
+The numerical thread count and one active training slot are invariant policy. Each admitted experiment stores its 20–120 second approved cumulative deadline budget. The worker uses two pooled connections regardless of the API pool setting. Database passwords, local signing secret, OAuth provider secrets and migration credentials remain external. See [hosted feasibility and approvals](../docs/DEPLOYMENT.md#phase-41-feasibility-research--22-december-2026).
+
+Local Compose requires `POSTGRES_DB` (defaults to `automl_studio`) and independently generated secret `POSTGRES_PASSWORD`, `STUDIO_MIGRATION_PASSWORD`, and `STUDIO_RUNTIME_PASSWORD`. For the local identity flow use `STUDIO_AUTH_MODE=local-test` and secret `STUDIO_LOCAL_IDENTITY_SECRET`. Hosted auth uses `STUDIO_AUTH_MODE=supabase` and public `STUDIO_AUTH_ISSUER` in local Compose if testing that provider. Tests generate these values independently, supply secret `TEST_DATABASE_URL` and `TEST_MIGRATION_DATABASE_URL`, and use `STUDIO_CAPTURE_SCREENSHOTS=1` for optional real browser screenshots. `BENCH_API_BASE_URL` selects the benchmark's private Compose API origin.
+
+`STUDIO_SMOKE_PROJECT` and `STUDIO_SMOKE_ENV_FILE` are non-secret script-managed identifiers for the disposable browser Compose project and its protected credential-file path. `STUDIO_BROWSER_CHANNEL` is optional and defaults to Chrome locally. The frontend uses `STUDIO_BUILD_TARGET=local` for loopback production-mode previews or `production` for HTTPS-targeted builds. Verification sets `NEXT_TELEMETRY_DISABLED=1`. These settings belong to verification process environments.
+
+## Advanced training and explanation
+
+The API accepts `strategy=optimised` for a bounded Optuna search with `trial_budget` 1–5, `cv_folds` 2–3 and a `sampler` of random or tpe. Quick Training is the default. Use the existing app/worker Compose services and apply Alembic revision `0005_advanced_automl`. The explanation endpoint submits private permutation or supported SHAP work to the same queue. The new `requirements-build.txt` pins the compatible installer version for both Docker targets. No environment variable or external API key is added for Phase 5. See [ML engine design](../docs/ML_ENGINE_DESIGN.md) and [API](../docs/API_SPECIFICATION.md).

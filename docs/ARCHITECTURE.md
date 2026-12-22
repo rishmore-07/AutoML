@@ -30,3 +30,11 @@ flowchart LR
 Create experiments and training jobs atomically and return a job ID. Claim work transactionally with a PostgreSQL slot, lease and attempt token. Heartbeat while supervising the process tree. Publish results once, fencing stale attempts and staging artifacts at private attempt-specific keys. Recover or terminalise expired jobs, honor cancellation, and clean abandoned artifacts. See [database design](DATABASE_DESIGN.md) and [resource management](RESOURCE_MANAGEMENT.md).
 
 The owner selected OCI Always Free Ampere A1 Flex on Ubuntu, targeting 2 OCPUs and 12 GB RAM, as the preferred deployment candidate, subject to account, ARM64, provisioning, billing and workload verification. Docker Compose separates API and training containers, behind an HTTPS reverse proxy. Vercel and Supabase are supporting candidates. [Infrastructure](INFRASTRUCTURE_DESIGN.md) defines portability and [deployment](DEPLOYMENT.md) defines the feasibility gate.
+
+## Phase 4 implementation
+
+Next.js submits admitted immutable experiments to FastAPI, which returns a durable PostgreSQL job with HTTP 202. The independent `app.training.service` worker polls the database and runs the existing Phase 3 engine, including through API restarts and page navigation. The worker and the API's dataset-processing subprocesses share a lifetime lock on the same private Linux storage volume. PostgreSQL owns scheduling, active-slot uniqueness, leases and fencing. The shared lock additionally proves local process termination before expired work is reclaimed. This deployment requires one Linux host and one shared persistent filesystem. Uncertainty across hosts quarantines the active slot. See [resource management](RESOURCE_MANAGEMENT.md) and [database design](DATABASE_DESIGN.md).
+
+## Phase 5 extension
+
+The worker selects Quick Training or an isolated Optimised Training child. Optuna and SHAP imports occur only in relevant child stages. Trial observations cross a bounded attempt-specific atomic progress file and receive a PostgreSQL acknowledgement before computation proceeds. Explanation jobs share the same single-slot queue, lease, cancellation and private storage. The authenticated API manages experiment and explanation metadata and verifies explanation artifact integrity on retrieval. [ML engine](ML_ENGINE_DESIGN.md), [API](API_SPECIFICATION.md).

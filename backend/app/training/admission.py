@@ -51,6 +51,19 @@ def assess(
     estimate = 210 * 1024**2 + max(raw * 5, processed * 3) + matrix * 4 + 16 * 1024**2
     if any("forest" in algorithm for algorithm in config.algorithms):
         estimate += 24 * 1024**2
+    if config.strategy == "optimised":
+        estimate += 24 * 1024**2
+        warnings.append(
+            "Cross-validation uses development rows only; trials share the time and trial budgets."
+        )
+        if config.trial_budget < len(config.algorithms):
+            warnings.append(
+                "The trial budget cannot cover every selected algorithm; selection order determines initial coverage."
+            )
+        if config.budget_seconds < 40:
+            changes.append("Allow at least 40 seconds for cross-validation and final refitting.")
+        if config.sampler == "tpe":
+            warnings.append("Small trial budgets limit the evidence available to TPE.")
     if estimate > WORKER_RSS_MB * 1024**2:
         changes.append(
             "Reduce feature count or encoding width, enable sparse output, or select a smaller dataset."

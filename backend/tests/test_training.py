@@ -240,3 +240,24 @@ def test_executor_isolates_candidate_failure_and_never_publishes_failed_refit(
     assert result["candidates"][1]["status"] == "timed_out"
     assert result["candidates"][2]["outperforms_baseline"] is True
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(("budget", "prepare_cap"), [(20, 12), (90, 20)])
+def test_split_preparation_preserves_finalization_budget(
+    monkeypatch, tmp_path, budget, prepare_cap
+):
+    observed = []
+
+    async def fake_stage(payload, seconds):
+        assert payload["stage"] == "prepare"
+        observed.append(seconds)
+        raise StageError("timed_out", "Simulated preparation timeout.")
+
+    async def update(stage, results):
+        pass
+
+    monkeypatch.setattr("app.training.executor.supervised", fake_stage)
+    cfg = config(budget_seconds=budget)
+    result = asyncio.run(execute(cfg, tmp_path / "unused", tmp_path, {}, update))
+    assert result["status"] == "failed" and result["failure_code"] == "TRAINING_TIMEOUT"
+    assert len(observed) == 1 and prepare_cap - 0.5 <= observed[0] <= prepare_cap

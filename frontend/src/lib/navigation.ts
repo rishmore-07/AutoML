@@ -262,6 +262,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   new: "New experiment",
   leaderboard: "Leaderboard",
   explain: "Explainability",
+  explainability: "Explainability",
   jobs: "Training jobs",
   "dataset-v1": "Dataset v1",
   "baseline-run": "Baseline experiment",

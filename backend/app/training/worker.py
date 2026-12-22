@@ -47,8 +47,10 @@ def load_data(path: Path, directory: Path, config: ExperimentConfig):
     return frame, y
 
 
-def fit_and_evaluate(frame, y, train, validation, config, schema, algorithm, final=False):
-    pipeline = build_pipeline(config, schema, algorithm)
+def fit_and_evaluate(
+    frame, y, train, validation, config, schema, algorithm, final=False, overrides=None
+):
+    pipeline = build_pipeline(config, schema, algorithm, overrides)
     started = perf_counter()
     transformed = pipeline["preprocess"].fit_transform(frame.iloc[train])
     preprocess_seconds = perf_counter() - started
@@ -86,12 +88,26 @@ def run_stage(payload: dict) -> dict:
     directory = Path(payload["directory"])
     started, cpu = perf_counter(), process_time()
     frame, y = load_data(Path(payload["dataset"]), directory, config)
+    load_seconds = perf_counter() - started
     split_file = directory / "split.json"
     stage = payload["stage"]
-    if stage == "prepare":
+    if stage == "explain":
+        from app.training.explanation import explain
+
+        result = explain(frame, y, config, payload, directory)
+    elif stage == "optimise":
+        from app.training.optimisation import optimise
+
+        result = optimise(frame, y, config, payload, directory)
+    elif stage == "prepare":
+        split_started = perf_counter()
         splits = split_indices(y, config)
         split_file.write_text(json.dumps(splits, sort_keys=True), encoding="utf-8")
-        result = {"split": split_provenance(splits, y, config), "warnings": []}
+        result = {
+            "split": split_provenance(splits, y, config),
+            "warnings": [],
+            "split_seconds": perf_counter() - split_started,
+        }
         if config.task == "classification":
             counts = list(result["split"]["development_class_counts"]["train"].values())
             if max(counts) / min(counts) >= 4:
@@ -112,6 +128,7 @@ def run_stage(payload: dict) -> dict:
             payload["schema"],
             payload["algorithm"],
             final,
+            payload.get("parameters"),
         )
         if final:
             if config.task == "classification":
@@ -120,7 +137,9 @@ def run_stage(payload: dict) -> dict:
                     zip(labels.tolist(), counts.tolist(), strict=True)
                 )
             artifact = directory / "pipeline.joblib"
+            serialization_started = perf_counter()
             joblib.dump(pipeline, artifact, compress=3)
+            serialization_seconds = perf_counter() - serialization_started
             size = artifact.stat().st_size
             if not 0 < size <= ARTIFACT_BYTES:
                 raise ValueError("Fitted pipeline exceeds the private artifact size limit.")
@@ -130,8 +149,12 @@ def run_stage(payload: dict) -> dict:
             with artifact.open("rb") as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != checksum:
                     raise OSError("Fitted pipeline integrity check failed.")
+            load_started = perf_counter()
             reloaded = joblib.load(artifact)
+            model_load_seconds = perf_counter() - load_started
+            cold_started = perf_counter()
             replay = reloaded.predict(frame.iloc[validation])
+            cold_prediction_seconds = perf_counter() - cold_started
             matches = (
                 np.array_equal(predictions, replay)
                 if config.task == "classification"
@@ -139,10 +162,19 @@ def run_stage(payload: dict) -> dict:
             )
             if not matches:
                 raise ValueError("Reloaded pipeline did not reproduce held-out predictions.")
+            warm_started = perf_counter()
+            for _ in range(3):
+                reloaded.predict(frame.iloc[validation])
+            warm_prediction_seconds = (perf_counter() - warm_started) / 3
             result.update(
+                serialization_seconds=serialization_seconds,
+                verification_seconds=perf_counter() - serialization_started - serialization_seconds,
                 artifact_bytes=size,
                 sha256=checksum,
                 reload_verified=True,
+                model_load_seconds=model_load_seconds,
+                cold_prediction_seconds=cold_prediction_seconds,
+                warm_prediction_seconds=warm_prediction_seconds,
                 dependencies={
                     name: version(name)
                     for name in (
@@ -157,6 +189,7 @@ def run_stage(payload: dict) -> dict:
                 },
             )
     result.update(
+        dataset_load_seconds=load_seconds,
         stage_seconds=perf_counter() - started,
         cpu_seconds=process_time() - cpu,
         peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,

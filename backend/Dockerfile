@@ -11,6 +11,9 @@ ENV APP_ENV=test
 COPY requirements.txt requirements-dev.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-dev.txt \
     && python -m pip check
+COPY requirements-build.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-build.txt \
+    && python -m pip check
 COPY app/ ./app/
 COPY tests/ ./tests/
 COPY alembic.ini ./
@@ -23,6 +26,9 @@ FROM base AS runtime
 ENV APP_ENV=production
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements.txt \
+    && python -m pip check
+COPY requirements-build.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-build.txt \
     && python -m pip check
 COPY app/ ./app/
 COPY alembic.ini ./

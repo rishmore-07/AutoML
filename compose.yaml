@@ -2,7 +2,7 @@ name: automl-studio
 
 x-runtime: &runtime
   build:
-    context: ./backend
+    context: ${STUDIO_BACKEND_BUILD_CONTEXT:-./backend}
     target: runtime
   image: automl-studio-backend:local
 
@@ -28,13 +28,18 @@ services:
   api:
     <<: *runtime
     mem_limit: 512m
-    cpus: 1.5
+    cpus: 1.0
+    restart: unless-stopped
     environment:
       APP_ENV: development
       DATABASE_URL: "postgresql+psycopg://studio_runtime:${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-automl_studio}"
       AUTH_MODE: ${STUDIO_AUTH_MODE:-disabled}
       AUTH_ISSUER: ${STUDIO_AUTH_ISSUER:-}
       LOCAL_IDENTITY_SECRET: ${STUDIO_LOCAL_IDENTITY_SECRET:-}
+      QUEUE_CAPACITY: ${STUDIO_QUEUE_CAPACITY:-20}
+      USER_QUEUE_LIMIT: ${STUDIO_USER_QUEUE_LIMIT:-3}
+      WORKER_MAX_ATTEMPTS: ${STUDIO_WORKER_MAX_ATTEMPTS:-2}
+      WORKER_RSS_MB: ${STUDIO_WORKER_RSS_MB:-340}
     volumes:
       - datasets-data:/var/lib/studio/datasets
     depends_on:
@@ -43,6 +48,36 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     networks: [default, database]
+
+  worker:
+    <<: *runtime
+    command: ["python", "-m", "app.training.service"]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
+    mem_limit: 512m
+    cpus: 1.5
+    environment:
+      APP_ENV: development
+      DATABASE_URL: "postgresql+psycopg://studio_runtime:${STUDIO_RUNTIME_PASSWORD:?Set STUDIO_RUNTIME_PASSWORD}@postgres:5432/${POSTGRES_DB:-automl_studio}"
+      WORKER_POLL_SECONDS: ${STUDIO_WORKER_POLL_SECONDS:-0.5}
+      WORKER_HEARTBEAT_SECONDS: ${STUDIO_WORKER_HEARTBEAT_SECONDS:-1}
+      WORKER_LEASE_SECONDS: ${STUDIO_WORKER_LEASE_SECONDS:-10}
+      WORKER_RETRY_SECONDS: ${STUDIO_WORKER_RETRY_SECONDS:-2}
+      WORKER_RSS_MB: ${STUDIO_WORKER_RSS_MB:-340}
+      WORKER_SCRATCH_MB: ${STUDIO_WORKER_SCRATCH_MB:-64}
+    volumes:
+      - datasets-data:/var/lib/studio/datasets
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import time, pathlib; assert time.time() - pathlib.Path('/tmp/studio-training-worker-health').stat().st_mtime < 25"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    networks: [database]
 
   migrate:
     <<: *runtime

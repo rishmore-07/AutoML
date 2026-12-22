@@ -10,6 +10,8 @@ The enabled intake ceiling is 10 decimal MB, 25,000 rows, 50 total columns, 8,19
 
 The [resource profiles](RESOURCE_MANAGEMENT.md) define benchmark envelopes for Lightweight, Standard and Large. Validate provider-specific request, object, transfer, and project storage limits independently from application quotas. Standard and Large require benchmark approval before public exposure.
 
+Phase 4's private generated scaling probe (`python -m tests.benchmark_scaling`) exercises the existing executor with DuckDB projection to selected columns, sparse-compatible capped one-hot encoding, one numerical thread, one bounded Ridge candidate and the dummy baseline. Its `load_data` stage materializes the projected dataset into a pandas frame, and fitting and refitting materialize transformed partitions. Reducing selected features, using bounded categorical cardinality and investigating safe numeric dtypes are practical ways to lower intermediate memory. Existing SGD estimators still use the complete in-memory preprocessing and fitting path. A genuine incremental implementation would require frozen or incremental training-only preprocessing statistics, deterministic partition-aware batch reading, bounded category representation and `partial_fit` throughout the relevant training stages. Higher-profile evidence and resource limits are recorded in [benchmark results](BENCHMARKING_STRATEGY.md#phase-4-durable-worker-measurements-2026-12-22).
+
 - Stream and validate CSV by bytes and records, including field widths, malformed rows, encoding, headers and dimensions. Stage at generated private keys, reserve quota as data arrives, verify checksums and expire incomplete uploads.
 - Store validated data as Parquet. Use DuckDB projection and bounded chunk processing, configured thread, memory and spill limits, and an outer process budget. Count rows and missingness exactly where practical. Label approximate or sampled cardinalities, quantiles, and duplicate estimates. Model-affecting statistics come only from permitted training data.
 - Admission accounts for CPU, RAM, scratch space, categorical cardinality, transformed width, representation and artifact limits. A dataset that can be stored or profiled may still exceed training capacity or the time budget.
@@ -17,3 +19,7 @@ The [resource profiles](RESOURCE_MANAGEMENT.md) define benchmark envelopes for L
 - Split before representative training-only sampling. Record seed, policy, actual row counts and evaluation partition coverage. Incremental training requires a compatible estimator and preprocessing path. Persist only bounded artifacts.
 
 Benchmark intake, profiling and training separately on the same deployment profile. Include wide, sparse, imbalanced and high-cardinality fixtures. [Benchmarking](BENCHMARKING_STRATEGY.md)
+
+## Phase 5 search scalability
+
+Cross-validation repeats fits and adds numerical/study overhead. Public Lightweight constraints remain unchanged. The private benchmark harness records observed failures and does not expand admission. Sparse preprocessing and smaller trial/feature budgets are available within the public bounds. Optimisation operates in memory over admitted data and is not an out-of-core engine.
