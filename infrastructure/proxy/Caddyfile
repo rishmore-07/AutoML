@@ -1,0 +1,4 @@
+# Loopback-only feasibility proxy; public DNS and ACME reachability require owner approval.
+{$STUDIO_API_HOST} {
+    reverse_proxy api:8000
+}

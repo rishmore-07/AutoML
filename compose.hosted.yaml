@@ -1,0 +1,91 @@
+name: automl-studio-hosted
+
+# Prepared single-host feasibility topology. Requires separately authorized hosted resources.
+x-runtime: &runtime
+  image: automl-studio-backend:hosted
+  platform: ${STUDIO_PLATFORM:-linux/arm64}
+  build:
+    context: ./backend
+    target: runtime
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 20s
+  networks: [studio]
+  volumes:
+    - type: bind
+      source: ${STUDIO_ARTIFACT_DIRECTORY:?Set an existing private persistent volume directory}
+      target: /var/lib/studio/datasets
+    - type: bind
+      source: ${STUDIO_DATABASE_CA_FILE:?Set the trusted PostgreSQL CA certificate path}
+      target: /run/studio/database-ca.pem
+      read_only: true
+
+x-common-env: &common-env
+  APP_ENV: production
+  DATABASE_URL: ${DATABASE_URL:?Provide the runtime role verified-TLS URL externally}
+  QUEUE_CAPACITY: ${STUDIO_QUEUE_CAPACITY:-20}
+  USER_QUEUE_LIMIT: ${STUDIO_USER_QUEUE_LIMIT:-3}
+  WORKER_MAX_ATTEMPTS: ${STUDIO_WORKER_MAX_ATTEMPTS:-2}
+  WORKER_RSS_MB: ${STUDIO_WORKER_RSS_MB:-340}
+  DATABASE_POOL_SIZE: 3
+  DATABASE_MAX_OVERFLOW: 0
+
+services:
+  api:
+    <<: *runtime
+    mem_limit: ${STUDIO_API_MEMORY:-512m}
+    cpus: 1.0
+    environment:
+      <<: *common-env
+      AUTH_MODE: supabase
+      AUTH_ISSUER: ${AUTH_ISSUER:?Set the hosted Supabase /auth/v1 HTTPS issuer}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set an exact JSON array of approved HTTPS frontend origins}
+    ports:
+      - "127.0.0.1:8000:8000"
+  worker:
+    <<: *runtime
+    mem_limit: ${STUDIO_WORKER_MEMORY:-512m}
+    cpus: 1.5
+    command: ["python", "-m", "app.training.service"]
+    environment:
+      <<: *common-env
+      CORS_ALLOWED_ORIGINS: '[]'
+      WORKER_POLL_SECONDS: ${STUDIO_WORKER_POLL_SECONDS:-0.5}
+      WORKER_HEARTBEAT_SECONDS: ${STUDIO_WORKER_HEARTBEAT_SECONDS:-1}
+      WORKER_LEASE_SECONDS: ${STUDIO_WORKER_LEASE_SECONDS:-10}
+      WORKER_RETRY_SECONDS: ${STUDIO_WORKER_RETRY_SECONDS:-2}
+      WORKER_SCRATCH_MB: ${STUDIO_WORKER_SCRATCH_MB:-64}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import time,pathlib; assert time.time()-pathlib.Path('/tmp/studio-training-worker-health').stat().st_mtime<25"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  migrate:
+    <<: *runtime
+    restart: "no"
+    profiles: [tools]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${STUDIO_MIGRATION_DATABASE_URL:?Provide a separate migration role verified-TLS URL}
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+  proxy:
+    profiles: [proxy]
+    image: ${STUDIO_PROXY_IMAGE:-caddy:2.10.2-alpine}
+    restart: unless-stopped
+    environment:
+      STUDIO_API_HOST: ${STUDIO_API_HOST:-localhost}
+    volumes:
+      - ./infrastructure/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - proxy-data:/data
+      - proxy-config:/config
+    ports:
+      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    networks: [studio]
+
+networks:
+  studio:
+
+volumes:
+  proxy-data:
+  proxy-config:
