@@ -1,14 +1,17 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('All', 'Frontend', 'Backend', 'Postgres')]
+    [ValidateSet('All', 'Frontend', 'Backend', 'Postgres', 'Browser')]
     [string]$Suite = 'All',
     [switch]$Browser,
-    [switch]$ReuseFrontendInstall
+    [switch]$ReuseFrontendInstall,
+    [string]$BrowserTestFilter
 )
 
 $ErrorActionPreference = 'Stop'
-if ($Browser -and $Suite -ne 'All') { throw 'Browser verification requires the full suite and its frontend build.' }
-if ($ReuseFrontendInstall -and $Suite -notin 'All', 'Frontend') { throw 'Frontend installation can only be reused in a suite that checks the frontend.' }
+if ($Suite -eq 'Browser') { $Browser = $true }
+if ($Browser -and $Suite -notin 'All', 'Browser') { throw 'Browser verification requires a frontend build and disposable backend stack.' }
+if ($BrowserTestFilter -and -not $Browser) { throw 'BrowserTestFilter requires browser verification.' }
+if ($ReuseFrontendInstall -and $Suite -notin 'All', 'Frontend', 'Browser') { throw 'Frontend installation can only be reused in a suite that checks the frontend.' }
 $npm = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'backend-context.ps1')
@@ -73,9 +76,11 @@ function Test-Frontend {
         } else {
             Invoke-Step 'Frontend npm ci' $npm @('ci', '--no-audit', '--no-fund')
         }
-        Invoke-Step 'Frontend ESLint' $npm @('run', 'lint')
-        Invoke-Step 'Frontend TypeScript' $npm @('run', 'typecheck')
-        Invoke-Step 'Frontend unit tests' $npm @('test')
+        if ($Suite -ne 'Browser') {
+            Invoke-Step 'Frontend ESLint' $npm @('run', 'lint')
+            Invoke-Step 'Frontend TypeScript' $npm @('run', 'typecheck')
+            Invoke-Step 'Frontend unit tests' $npm @('test')
+        }
         Invoke-Step 'Frontend production build' $npm @('run', 'build')
     } finally {
         Pop-Location
@@ -125,7 +130,9 @@ function Test-Postgres {
         $mounts = ConvertFrom-Json -InputObject $mountJson
         $mount = @($mounts | Where-Object { $_.Destination -eq '/var/lib/postgresql/data' })
         if ($mount.Count -ne 1 -or $mount[0].Type -ne 'tmpfs') { throw 'Test PostgreSQL must use tmpfs.' }
-        Invoke-Step 'PostgreSQL integration and migration checks' 'docker' ($compose + @('run', '--rm', '--build', 'tests'))
+        if ($Suite -ne 'Browser') {
+            Invoke-Step 'PostgreSQL integration and migration checks' 'docker' ($compose + @('run', '--rm', '--build', 'tests'))
+        }
 
         if ($Browser) {
             Invoke-Step 'Smoke runtime image and migration' 'docker' ($compose + @('run', '--rm', '--build', 'migrate'))
@@ -138,7 +145,11 @@ function Test-Postgres {
             $env:STUDIO_SMOKE_PROJECT = $project
             $env:STUDIO_SMOKE_ENV_FILE = $testEnv
             Push-Location (Join-Path $root 'frontend')
-            try { Invoke-Step 'Chrome browser smoke' $npm @('run', 'test:smoke') } finally { Pop-Location }
+            try {
+                $browserArgs = @('run', 'test:smoke')
+                if ($BrowserTestFilter) { $browserArgs += @('--', '--grep', $BrowserTestFilter) }
+                Invoke-Step 'Chrome browser smoke' $npm $browserArgs
+            } finally { Pop-Location }
             # Resuming PostgreSQL can restore SQL before the container health check updates.
             $recoveryTimer = [Diagnostics.Stopwatch]::StartNew()
             do {
@@ -165,13 +176,13 @@ Push-Location $root
 $previousContext = [Environment]::GetEnvironmentVariable('STUDIO_BACKEND_BUILD_CONTEXT')
 $temporaryContext = $null
 try {
-    if ($Suite -in 'All', 'Backend', 'Postgres') {
+    if ($Suite -in 'All', 'Backend', 'Postgres', 'Browser') {
         $temporaryContext = New-StudioBackendContext $root
         $env:STUDIO_BACKEND_BUILD_CONTEXT = $temporaryContext
     }
-    if ($Suite -in 'All', 'Frontend') { Test-RepositoryHygiene; Test-Frontend }
+    if ($Suite -in 'All', 'Frontend', 'Browser') { Test-RepositoryHygiene; Test-Frontend }
     if ($Suite -in 'All', 'Backend') { Test-Backend }
-    if ($Suite -in 'All', 'Postgres') { Test-Postgres }
+    if ($Suite -in 'All', 'Postgres', 'Browser') { Test-Postgres }
 } finally {
     if ($null -eq $previousContext) { Remove-Item Env:STUDIO_BACKEND_BUILD_CONTEXT -ErrorAction SilentlyContinue }
     else { $env:STUDIO_BACKEND_BUILD_CONTEXT = $previousContext }

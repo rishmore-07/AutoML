@@ -96,6 +96,7 @@ type Experiment = {
     task: string;
     target: string;
     features: string[];
+    algorithms: string[];
     budget_seconds: number;
     seed: number;
   };
@@ -106,6 +107,12 @@ type Experiment = {
     status: string;
     stage: string;
     logs: string[];
+    attempt_count: number;
+    max_attempts: number;
+    elapsed_seconds: number;
+    heartbeat_at?: string | null;
+    failure_message?: string | null;
+    ready_at?: string | null;
     result: Result | null;
   } | null;
   model: Model | null;
@@ -116,6 +123,10 @@ const isAdmission = (v: unknown): v is Admission =>
   Array.isArray(v.warnings) &&
   Array.isArray(v.reasons) &&
   isJsonObject(v.estimates);
+const activeJob = (status?: string) =>
+  ["queued", "claimed", "running", "cancel_requested", "retry_wait"].includes(
+    status ?? "",
+  );
 const isExperiment = (v: unknown): v is Experiment =>
   isJsonObject(v) &&
   typeof v.id === "string" &&
@@ -544,6 +555,16 @@ export function LiveExperiments({ project }: { project: LiveProject }) {
     isDatasetPage,
   );
   const experiments = useResource(path(project.id), isExperimentList);
+  const hasActive =
+    experiments.data?.items.some((e) => activeJob(e.job?.status)) ?? false;
+  useEffect(() => {
+    if (!hasActive) return;
+    const timer = setInterval(
+      experiments.refresh,
+      experiments.error ? 5000 : 2000,
+    );
+    return () => clearInterval(timer);
+  }, [hasActive, experiments.error, experiments.refresh]);
   const [selected, setSelected] = useState("");
   const id = useId();
   const ready =
@@ -770,12 +791,12 @@ export function LiveExperimentDetail({
   const [error, setError] = useState("");
   const [sort, setSort] = useState("primary");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const running = busy || resource.data?.job?.status === "running";
+  const running = busy || activeJob(resource.data?.job?.status);
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(resource.refresh, 1500);
+    const timer = setInterval(resource.refresh, resource.error ? 5000 : 1500);
     return () => clearInterval(timer);
-  }, [running, resource.refresh]);
+  }, [running, resource.error, resource.refresh]);
   const item = resource.data;
   if (!item)
     return (
@@ -800,8 +821,26 @@ export function LiveExperimentDetail({
     try {
       await api(`${path(project.id)}/${experimentId}/start`, isExperiment, {
         method: "POST",
-        timeoutMs: 135000,
+        headers: { "Idempotency-Key": experimentId },
+        timeoutMs: 10000,
       });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+      resource.refresh();
+    }
+  };
+  const cancel = async () => {
+    if (!job) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(
+        `${pathProject(project.id)}/jobs/${job.id}/cancel`,
+        isExperiment,
+        { method: "POST" },
+      );
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -830,6 +869,9 @@ export function LiveExperimentDetail({
     if (bv == null) return -1;
     return (lower.includes(item.config.metric) ? 1 : -1) * (av - bv);
   });
+  const completedEvaluations = candidates.filter(
+    (candidate) => candidate.status === "completed",
+  ).length;
   return (
     <div className="space-y-5">
       <PageHeader
@@ -851,19 +893,62 @@ export function LiveExperimentDetail({
       <AdmissionPanel value={item.admission} />
       <Panel
         title="Training execution"
-        description="Sequential local execution. Each stage is bounded by memory and a shared wall-clock deadline."
+        description="Training runs independently in the durable worker. You can leave this page and return to the persisted results."
         action={
-          !job && (
+          !job ? (
             <Button disabled={busy} onClick={() => void start()}>
               Start training
             </Button>
-          )
+          ) : activeJob(job.status) && job.status !== "cancel_requested" ? (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void cancel()}
+            >
+              Cancel training
+            </Button>
+          ) : null
         }
       >
         <p role="status" className="font-medium">
-          {job?.status ?? (busy ? "Starting" : "Draft")}{" "}
+          {job?.status.replaceAll("_", " ") ?? (busy ? "Submitting" : "Draft")}{" "}
           {job?.stage && `· ${job.stage}`}
         </p>
+        {job && (
+          <p className="text-xs break-all text-muted-foreground">
+            Job ID {job.id}
+          </p>
+        )}
+        {job && (
+          <Stats
+            items={[
+              {
+                label: "Attempt",
+                value: `${job.attempt_count} / ${job.max_attempts}`,
+              },
+              { label: "Elapsed execution", value: `${job.elapsed_seconds}s` },
+              {
+                label: "Completed evaluations",
+                value: `${completedEvaluations} / ${item.config.algorithms.length + 1}`,
+              },
+              {
+                label: "Last heartbeat",
+                value: job.heartbeat_at
+                  ? new Date(job.heartbeat_at).toLocaleTimeString()
+                  : "Waiting",
+              },
+            ]}
+          />
+        )}
+        {job?.status === "retry_wait" && job.ready_at && (
+          <Notice tone="warning">
+            Retry eligible after {new Date(job.ready_at).toLocaleTimeString()}{" "}
+            within the original budget.
+          </Notice>
+        )}
+        {job?.failure_message && (
+          <Notice tone="warning">{job.failure_message}</Notice>
+        )}
         {job?.logs && (
           <ul className="space-y-1 text-sm text-muted-foreground">
             {job.logs.map((log, i) => (
@@ -871,7 +956,9 @@ export function LiveExperimentDetail({
             ))}
           </ul>
         )}
-        {result?.error && <Notice tone="warning">{result.error}</Notice>}
+        {result?.error && result.error !== job?.failure_message && (
+          <Notice tone="warning">{result.error}</Notice>
+        )}
         {result?.preparation?.warnings.map((w) => (
           <Notice key={w} tone="warning">
             {w}

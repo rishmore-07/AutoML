@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { ApiError } from "@/lib/api/errors";
 import { useAuth } from "./auth";
 
 export function useResource<T>(
@@ -26,7 +27,21 @@ export function useResource<T>(
         if (!controller.signal.aborted) setResult({ resourceKey, key, data });
       },
       (error) => {
-        if (!controller.signal.aborted) setResult({ resourceKey, key, error });
+        const transient =
+          error instanceof ApiError &&
+          (error.kind === "network" ||
+            error.kind === "timeout" ||
+            (error.status ?? 0) >= 500);
+        if (!controller.signal.aborted)
+          setResult((previous) => ({
+            resourceKey,
+            key,
+            error,
+            data:
+              transient && previous?.resourceKey === resourceKey
+                ? previous.data
+                : undefined,
+          }));
       },
     );
     return () => controller.abort();

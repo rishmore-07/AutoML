@@ -1,7 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 import { composeArgs, issueLocalToken } from "./local-identity";
 
 async function screenshot(page: Page, name: string, region?: Locator) {
@@ -263,23 +269,87 @@ test("authenticated classification and regression workspaces persist private dat
 });
 
 test("live classification and regression training persists the fitted model and validation leaderboard", async ({
-  page,
+  page: initialPage,
   request,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
+  let page = initialPage;
   page.setDefaultTimeout(15_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   const errors: string[] = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (message) => {
-    if (
-      message.type() === "error" &&
-      !/Failed to load resource: the server responded with a status of (404|422)/.test(
-        message.text(),
+  const consoleIssues: {
+    text: string;
+    url: string;
+    duringOutage: boolean;
+  }[] = [];
+  const pendingApiRequests = new Map<Request, boolean>();
+  const expectedFailures = new Map<string, number>();
+  const apiOrigin = "http://127.0.0.1:18000/";
+  let restarting = false;
+  const beginOutage = () => {
+    restarting = true;
+    for (const active of pendingApiRequests.keys()) {
+      pendingApiRequests.set(active, true);
+    }
+  };
+  const observe = (browserPage: Page) => {
+    browserPage.on("pageerror", (e) => errors.push(e.message));
+    browserPage.on("request", (request) => {
+      if (request.url().startsWith(apiOrigin)) {
+        pendingApiRequests.set(request, restarting);
+      }
+    });
+    browserPage.on("requestfinished", (request) => {
+      pendingApiRequests.delete(request);
+    });
+    browserPage.on("response", (response) => {
+      if (pendingApiRequests.get(response.request()) && [500, 503].includes(response.status())) {
+        const key = `${response.url()} HTTP ${response.status()}`;
+        expectedFailures.set(key, (expectedFailures.get(key) ?? 0) + 1);
+      }
+    });
+    browserPage.on("requestfailed", (request) => {
+      if (pendingApiRequests.get(request)) {
+        const key = `${request.url()} ${request.failure()?.errorText}`;
+        expectedFailures.set(key, (expectedFailures.get(key) ?? 0) + 1);
+      }
+      pendingApiRequests.delete(request);
+    });
+    browserPage.on("console", (message) => {
+      if (message.type() !== "error") return;
+      const url = message.location().url;
+      if (
+        url.startsWith(apiOrigin) &&
+        /Failed to load resource: the server responded with a status of (404|422)/.test(message.text())
+      ) return;
+      consoleIssues.push({
+        text: message.text(), url, duringOutage: restarting,
+      });
+    });
+  };
+  observe(page);
+  const compose = (...args: string[]) =>
+    execFileSync("docker", [...composeArgs(), ...args], {
+      cwd: resolve(process.cwd(), ".."),
+      stdio: "inherit",
+      timeout: 60000,
+    });
+  const waitApi = async () => {
+    await expect
+      .poll(
+        async () => {
+          try {
+            return (
+              await request.get("http://127.0.0.1:18000/health")
+            ).status();
+          } catch {
+            return 0;
+          }
+        },
+        { timeout: 30000 },
       )
-    )
-      errors.push(message.text());
-  });
+      .toBe(200);
+  };
   await page.goto("/dashboard");
   await signIn(page, "alice");
   const project = await createProject(page, "Live training verification");
@@ -301,6 +371,8 @@ test("live classification and regression training persists the fitted model and 
       .getByLabel("Training dataset")
       .selectOption({ label: `training-${task}.csv · ${task}` });
     await page.getByLabel("Experiment name").fill(`Real ${task} experiment`);
+    // Recovery checks include time spent in deliberate interruption and retry backoff.
+    await page.getByLabel("Training budget (seconds)").fill("120");
     if (task === "classification") {
       await page.getByLabel("Logistic regression", { exact: true }).uncheck();
       await page
@@ -332,13 +404,78 @@ test("live classification and regression training persists the fitted model and 
     await page
       .getByRole("heading", { name: "Experiment configuration" })
       .scrollIntoViewIfNeeded();
-    await screenshot(page, `phase3-${task}-configuration`, page.getByRole("heading",{name:"Experiment configuration",exact:true}).locator("xpath=ancestor::form[1]"));
+    await screenshot(
+      page,
+      `phase3-${task}-configuration`,
+      page
+        .getByRole("heading", { name: "Experiment configuration", exact: true })
+        .locator("xpath=ancestor::form[1]"),
+    );
     await page.getByRole("button", { name: "Create experiment" }).click();
     await expect(
       page.getByRole("heading", { name: `Real ${task} experiment`, level: 1 }),
     ).toBeVisible();
     experimentPath = new URL(page.url()).pathname;
+    if (task === "classification") compose("stop", "worker");
     await page.getByRole("button", { name: "Start training" }).click();
+    if (task === "classification") {
+      await expect(
+        page.getByRole("status").filter({ hasText: "queued" }),
+      ).toBeVisible();
+      await screenshot(
+        page,
+        "phase4-queued",
+        page
+          .getByRole("heading", { name: "Training execution", exact: true })
+          .locator("xpath=ancestor::section[1]"),
+      );
+      await page.goto(project + "/experiments");
+      await expect(
+        page
+          .getByRole("row")
+          .filter({ hasText: "Real classification experiment" }),
+      ).toContainText("queued");
+      await screenshot(page, "phase4-job-history");
+      const context = page.context();
+      await page.close();
+      page = await context.newPage();
+      page.setDefaultTimeout(15000);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      observe(page);
+      await page.goto(experimentPath);
+      await signIn(page, "alice");
+      await expect(
+        page.getByRole("status").filter({ hasText: "queued" }),
+      ).toBeVisible();
+      compose("up", "-d", "--wait", "worker");
+      await expect(
+        page.getByRole("status").filter({ hasText: /running|claimed/ }),
+      ).toBeVisible({ timeout: 30000 });
+      await screenshot(
+        page,
+        "phase4-active",
+        page
+          .getByRole("heading", { name: "Training execution", exact: true })
+          .locator("xpath=ancestor::section[1]"),
+      );
+      beginOutage();
+      compose("restart", "api");
+      await waitApi();
+      await page.goto(experimentPath);
+      restarting = false;
+    }
+    if (task === "regression") {
+      await expect(
+        page.getByRole("table", { name: "Validation leaderboard" }).locator("tbody tr").first(),
+      ).toBeVisible({ timeout: 30000 });
+      await screenshot(
+        page,
+        "phase4-candidate-progress",
+        page
+          .getByRole("heading", { name: "Training execution", exact: true })
+          .locator("xpath=ancestor::section[1]"),
+      );
+    }
     await expect(
       page.getByRole("heading", { name: "Selected model", exact: true }),
     ).toBeVisible({ timeout: 130_000 });
@@ -353,12 +490,40 @@ test("live classification and regression training persists the fitted model and 
     await page
       .getByRole("heading", { name: "Validation leaderboard" })
       .scrollIntoViewIfNeeded();
-    await screenshot(page, `phase3-${task}-leaderboard`, page.getByRole("heading",{name:"Validation leaderboard",exact:true}).locator("xpath=ancestor::section[1]"));
+    await screenshot(
+      page,
+      `phase3-${task}-leaderboard`,
+      page
+        .getByRole("heading", { name: "Validation leaderboard", exact: true })
+        .locator("xpath=ancestor::section[1]"),
+    );
+    await screenshot(
+      page,
+      `phase4-${task}-completed`,
+      page
+        .getByRole("heading", { name: "Validation leaderboard", exact: true })
+        .locator("xpath=ancestor::section[1]"),
+    );
     await page
       .getByRole("heading", { name: "Final held-out test metrics" })
       .scrollIntoViewIfNeeded();
-    await screenshot(page, `phase3-${task}-evaluation`, page.getByRole("heading",{name:"Final held-out test metrics",exact:true}).locator("xpath=ancestor::section[1]"));
-    await screenshot(page, `phase3-${task}-selected-model`, page.getByRole("heading",{name:"Selected model",exact:true}).locator("xpath=ancestor::section[1]"));
+    await screenshot(
+      page,
+      `phase3-${task}-evaluation`,
+      page
+        .getByRole("heading", {
+          name: "Final held-out test metrics",
+          exact: true,
+        })
+        .locator("xpath=ancestor::section[1]"),
+    );
+    await screenshot(
+      page,
+      `phase3-${task}-selected-model`,
+      page
+        .getByRole("heading", { name: "Selected model", exact: true })
+        .locator("xpath=ancestor::section[1]"),
+    );
     await page.reload();
     await expect(
       page.getByRole("heading", { name: "Selected model", exact: true }),
@@ -372,6 +537,110 @@ test("live classification and regression training persists the fitted model and 
     );
     expect(denied.status()).toBe(404);
   }
+  const apiBase = "http://127.0.0.1:18000/api/v1";
+  const headers = { Authorization: `Bearer ${issueLocalToken("alice")}` };
+  const previous = await (
+    await request.get(apiBase + experimentPath, { headers })
+  ).json();
+  const createDraft = async (name: string) => {
+    const response = await request.post(apiBase + project + "/experiments", {
+      headers,
+      data: { ...previous.config, name },
+    });
+    expect(response.status()).toBe(201);
+    const draft = await response.json();
+    return project + "/experiments/" + draft.id;
+  };
+  compose("stop", "worker");
+  const queued = await createDraft("Queued cancellation");
+  await page.goto(queued);
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "queued" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Cancel training" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "cancelled" }),
+  ).toBeVisible();
+  await screenshot(
+    page,
+    "phase4-queued-cancelled",
+    page
+      .getByRole("heading", { name: "Training execution", exact: true })
+      .locator("xpath=ancestor::section[1]"),
+  );
+  compose("up", "-d", "--wait", "worker");
+  const cancelled = await createDraft("Running cancellation");
+  await page.goto(cancelled);
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: /running.*Evaluating baseline/ }),
+  ).toBeVisible({ timeout: 30000 });
+  await page.getByRole("button", { name: "Cancel training" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "cancelled" }),
+  ).toBeVisible({ timeout: 30000 });
+  await screenshot(
+    page,
+    "phase4-running-cancelled",
+    page
+      .getByRole("heading", { name: "Training execution", exact: true })
+      .locator("xpath=ancestor::section[1]"),
+  );
+  const recovering = await createDraft("Worker recovery");
+  await page.goto(recovering);
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: /running.*Evaluating baseline/ }),
+  ).toBeVisible({ timeout: 30000 });
+  compose("kill", "-s", "SIGKILL", "worker");
+  compose("up", "-d", "--wait", "worker");
+  await expect(
+    page.getByRole("status").filter({ hasText: /retry wait|attempt 2 of/ }),
+  ).toBeVisible({ timeout: 30000 });
+  await screenshot(page, "phase4-recovered");
+  await expect(
+    page.getByRole("heading", { name: "Selected model", exact: true }),
+  ).toBeVisible({ timeout: 130000 });
+  await screenshot(page, "phase4-persisted-results");
+  const databaseFault = await createDraft("Database interruption");
+  await page.goto(databaseFault);
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: /running.*Evaluating baseline/ }),
+  ).toBeVisible({ timeout: 30000 });
+  beginOutage();
+  compose("pause", "postgres");
+  try {
+    // Hold the disposable database outage across several heartbeat intervals.
+    await page.waitForTimeout(3000);
+  } finally {
+    compose("unpause", "postgres");
+  }
+  await expect
+    .poll(
+      async () => {
+        try {
+          return (await request.get("http://127.0.0.1:18000/ready")).status();
+        } catch {
+          return 0;
+        }
+      },
+      { timeout: 30000 },
+    )
+    .toBe(200);
+  await page.goto(databaseFault);
+  restarting = false;
+  await expect(
+    page.getByRole("heading", { name: "Selected model", exact: true }),
+  ).toBeVisible({ timeout: 130000 });
+  await screenshot(page, "phase4-database-recovered");
   await page.goto(project + "/datasets");
   await upload(
     page,
@@ -402,6 +671,14 @@ test("live classification and regression training persists the fitted model and 
   await expect(
     page.getByRole("heading", { name: "Selected model", exact: true }),
   ).toHaveCount(0);
+  await screenshot(
+    page,
+    "phase4-failed",
+    page
+      .getByRole("heading", { name: "Training execution", exact: true })
+      .locator("xpath=ancestor::section[1]"),
+  );
+  beginOutage();
   execFileSync("docker", [...composeArgs(), "restart", "api"], {
     cwd: resolve(process.cwd(), ".."),
     stdio: "inherit",
@@ -423,6 +700,7 @@ test("live classification and regression training persists the fitted model and 
   await expect(
     page.getByRole("heading", { name: "Selected model", exact: true }),
   ).toBeVisible();
+  restarting = false;
   await page.setViewportSize({ width: 375, height: 812 });
   await expect
     .poll(() =>
@@ -430,5 +708,110 @@ test("live classification and regression training persists the fitted model and 
     )
     .toBe(true);
   await screenshot(page, "phase3-mobile-evaluation");
+  for (const issue of consoleIssues) {
+    const networkError = /^Failed to load resource: (net::ERR_[A-Z_]+)/
+      .exec(issue.text)?.[1];
+    const httpError = /^Failed to load resource: the server responded with a status of (500|503)\b/
+      .exec(issue.text)?.[1];
+    const fault = networkError ?? (httpError ? `HTTP ${httpError}` : undefined);
+    const key = `${issue.url} ${fault}`;
+    const matchedFailure = !!fault && (expectedFailures.get(key) ?? 0) > 0;
+    if (matchedFailure) {
+      expectedFailures.set(key, (expectedFailures.get(key) ?? 0) - 1);
+    }
+    const expectedOutage = issue.url.startsWith(apiOrigin) && (
+      matchedFailure || (issue.duringOutage && !!fault)
+    );
+    if (!expectedOutage) {
+      errors.push(`${issue.text} (${issue.url}, outage=${issue.duringOutage})`);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test("completed evaluation counts reflect actual fitted candidates", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const api = "http://127.0.0.1:18000/api/v1";
+  const headers = { Authorization: `Bearer ${issueLocalToken("alice")}` };
+  const project = await request.post(`${api}/projects`, {
+    headers,
+    data: { name: "Completed evaluation count" },
+  });
+  expect(project.status()).toBe(201);
+  const base = `/projects/${(await project.json()).id}`;
+  const configure = async (name: string, csv: string) => {
+    const dataset = await request.post(
+      `${api}${base}/datasets/upload?filename=${name}.csv`,
+      { headers, data: Buffer.from(csv) },
+    );
+    expect(dataset.status()).toBe(201);
+    const datasetId = (await dataset.json()).id;
+    const datasetPath = `${api}${base}/datasets/${datasetId}`;
+    expect(
+      (await request.post(`${datasetPath}/profile`, { headers })).status(),
+    ).toBe(200);
+    expect(
+      (await request.patch(`${datasetPath}/target`, {
+        headers,
+        data: { column: "target", task: "classification" },
+      })).status(),
+    ).toBe(200);
+    const experiment = await request.post(`${api}${base}/experiments`, {
+      headers,
+      data: {
+        name,
+        dataset_id: datasetId,
+        dataset_version: 1,
+        target: "target",
+        task: "classification",
+        metric: "f1",
+        features: ["feature"],
+        algorithms: ["logistic", "classification_tree"],
+      },
+    });
+    expect(experiment.status()).toBe(201);
+    return `${base}/experiments/${(await experiment.json()).id}`;
+  };
+  const counter = page.getByText("Completed evaluations", { exact: true })
+    .locator("xpath=following-sibling::dd[1]");
+  const execution = page.getByRole("heading", { name: "Training execution", exact: true })
+    .locator("xpath=ancestor::section[1]");
+  const successful = await configure("Balanced-count", [
+    "feature,target",
+    ...Array.from({ length: 120 }, (_, i) => `${i % 10},${i % 10 > 4 ? "yes" : "no"}`),
+  ].join("\n"));
+  await page.goto(successful);
+  await signIn(page, "alice");
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(counter).toHaveText(/^[12] \/ 3$/, { timeout: 60000 });
+  await screenshot(page, "phase4-candidate-progress", execution);
+  await expect(
+    page.getByRole("heading", { name: "Selected model", exact: true }),
+  ).toBeVisible({ timeout: 90000 });
+  await expect(counter).toHaveText("3 / 3");
+
+  const failed = await configure("Rare-count", [
+    "feature,target",
+    ...Array.from({ length: 40 }, (_, i) => `${i},${i === 0 ? "yes" : "no"}`),
+  ].join("\n"));
+  await page.goto(failed);
+  await page.getByRole("button", { name: "Start training" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: /failed.*insufficient/i }),
+  ).toBeVisible({ timeout: 45000 });
+  await expect(counter).toHaveText("0 / 3");
+  await expect(
+    page.getByRole("heading", { name: "Selected model", exact: true }),
+  ).toHaveCount(0);
+  await screenshot(page, "phase4-failed", execution);
   expect(errors).toEqual([]);
 });
