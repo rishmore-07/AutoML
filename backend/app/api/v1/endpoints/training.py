@@ -263,6 +263,17 @@ async def start_experiment(
         )
     existing = await session.scalar(select(Job).where(Job.experiment_id == experiment_id))
     if existing is not None:
+        if idempotency_key is not None:
+            if existing.idempotency_key not in (None, key):
+                raise DomainError(
+                    409,
+                    "IDEMPOTENCY_CONFLICT",
+                    "This experiment already has a different execution idempotency key.",
+                )
+            if existing.idempotency_key is None:
+                # A migrated Phase 3 record did not have an idempotency key.
+                existing.idempotency_key = key
+                await session.commit()
         return await details(session, experiment)
     settings = request.app.state.settings
     config = ExperimentConfig.model_validate(experiment.config)

@@ -132,6 +132,9 @@ async def test_persistent_training_workflow(
         )
         assert duplicate.status_code == 202 and duplicate.json()["job"]["id"] == job_id
         assert (
+            await client.post(detail + "/start", headers=alice | {"Idempotency-Key": "alternate"})
+        ).status_code == 409
+        assert (
             await client.post(
                 second_detail + "/start", headers=alice | {"Idempotency-Key": "primary"}
             )
@@ -189,6 +192,19 @@ async def test_persistent_training_workflow(
         ] == "completed"
         if task == "classification":
             from app.training import service
+
+            # Migrated Phase 3 jobs have no key. The first explicit replay can bind one.
+            async with factory.begin() as db:
+                await db.execute(
+                    text("UPDATE studio.jobs SET idempotency_key=NULL WHERE id=:id"),
+                    {"id": UUID(job_id)},
+                )
+            legacy_headers = alice | {"Idempotency-Key": "legacy-replay"}
+            legacy_replay = await client.post(detail + "/start", headers=legacy_headers)
+            assert legacy_replay.status_code == 202 and legacy_replay.json()["job"]["id"] == job_id
+            assert (
+                await client.post(second_detail + "/start", headers=legacy_headers)
+            ).status_code == 409
 
             staged = []
             original_publish = service.publish
