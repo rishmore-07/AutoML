@@ -38,6 +38,7 @@ type Admission = {
 };
 type Evaluation = {
   metrics: Record<string, number | null>;
+  standard_deviation?: Record<string, number | null>;
   unavailable: Record<string, string>;
   charts: {
     confusion_matrix?: number[][];
@@ -63,6 +64,19 @@ type Candidate = {
   duration_seconds?: number;
   peak_rss_kib?: number;
   outperforms_baseline?: boolean | null;
+  trial_number?: number;
+  hyperparameters?: Record<string, unknown>;
+};
+type Trial = {
+  number: number;
+  algorithm: string;
+  status: string;
+  parameters: Record<string, unknown>;
+  folds: Record<string, number | null>[];
+  objective?: number;
+  evaluation?: Evaluation;
+  duration_seconds?: number;
+  reason?: string;
 };
 type Result = {
   candidates: Candidate[];
@@ -70,6 +84,7 @@ type Result = {
   selection?: string;
   duration_seconds?: number;
   error?: string | null;
+  optimisation?: {selected_trial?: number; sampler?: string; search_space_version?: string} | null;
   preparation?: {
     split: { sizes: Record<string, number>; sha256: string; strategy: string };
     warnings: string[];
@@ -99,6 +114,10 @@ type Experiment = {
     algorithms: string[];
     budget_seconds: number;
     seed: number;
+    strategy?: string;
+    sampler?: string;
+    trial_budget?: number;
+    cv_folds?: number;
   };
   admission: Admission;
   created_at: string;
@@ -114,6 +133,7 @@ type Experiment = {
     failure_message?: string | null;
     ready_at?: string | null;
     result: Result | null;
+    trial_history?: Trial[];
   } | null;
   model: Model | null;
 };
@@ -255,6 +275,10 @@ function Configuration({
   const [weights, setWeights] = useState("none");
   const [resourceProfile, setResourceProfile] = useState("lightweight");
   const [strategy, setStrategy] = useState("random");
+  const [trainingStrategy, setTrainingStrategy] = useState("quick");
+  const [sampler, setSampler] = useState("random");
+  const [trials, setTrials] = useState(5);
+  const [folds, setFolds] = useState(3);
   const [review, setReview] = useState<{ input: string; value: Admission }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -280,6 +304,10 @@ function Configuration({
     class_weight: weights,
     profile: resourceProfile,
     split_strategy: strategy,
+    strategy: trainingStrategy,
+    sampler,
+    trial_budget: trials,
+    cv_folds: folds,
   });
   const accepted =
     review?.input === input && review.value.decision.startsWith("accepted");
@@ -411,12 +439,28 @@ function Configuration({
             120,
           )}
           {number("seed", "Random seed", seed, setSeed, 0, 4294967295)}
+          <Field id={`${id}-training`} label="Training strategy">
+            <NativeSelect id={`${id}-training`} value={trainingStrategy} onChange={event => setTrainingStrategy(event.target.value)}>
+              <option value="quick">Quick Training</option>
+              <option value="optimised">Optimised Training</option>
+            </NativeSelect>
+          </Field>
           {select("strategy", "Split strategy", strategy, setStrategy, [
             "random",
             "temporal",
             "group",
           ])}
         </div>
+        {trainingStrategy === "optimised" && (
+          <>
+            <Notice tone="info">Optimised Training uses cross-validation on development data and reserves time for final refitting. A maximum of five trials is shared across all candidates.</Notice>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {select("sampler", "Search sampler", sampler, setSampler, ["random", "tpe"])}
+              {number("trials", "Global trial budget", trials, setTrials, 1, 5)}
+              {number("folds", "Cross-validation folds", folds, setFolds, 2, 3)}
+            </div>
+          </>
+        )}
         <div className="grid gap-3 sm:grid-cols-3">
           {number("train", "Training %", train, setTrain, 40, 80)}
           {number("val", "Validation %", validation, setValidation, 10, 40)}
@@ -578,6 +622,7 @@ export function LiveExperiments({ project }: { project: LiveProject }) {
         eyebrow={project.name}
         title="Experiments"
         description="Configure and execute bounded local training on private, profiled datasets."
+        actions={<Button asChild variant="outline"><Link href={`/projects/${project.id}/explainability`}>Explainability</Link></Button>}
       />
       <Panel
         title="Experiment history"
@@ -774,6 +819,195 @@ function EvaluationCharts({ evaluation }: { evaluation: Evaluation }) {
   );
 }
 
+type ExplanationJob = {
+  id: string;
+  status: string;
+  stage: string;
+  failure_message?: string;
+  config?: {method: string};
+};
+type Explanation = {
+  method: string;
+  sample_rows: number;
+  output_scale?: string;
+  explained_class?: string;
+  global: {feature: string; importance: number; std?: number}[];
+  native_tree_importance?: {feature: string; importance: number}[];
+  native_linear_coefficients?: {representation: string; classes: string[] | null; features: string[]; coefficients: number[][]};
+  sampled_contributions?: number[][];
+  caveats: string[];
+  local?: {
+    base_value: number;
+    output: number;
+    prediction: string;
+    probabilities?: Record<string, number>;
+    contributions: {feature: string; value: string | null; contribution: number}[];
+  };
+};
+const isExplanationJob = (v: unknown): v is ExplanationJob =>
+  isJsonObject(v) && typeof v.id === "string" && typeof v.status === "string" && typeof v.stage === "string";
+const isExplanationJobs = (v: unknown): v is {items: ExplanationJob[]} =>
+  isJsonObject(v) && Array.isArray(v.items) && v.items.every(isExplanationJob);
+const isExplanation = (v: unknown): v is Explanation =>
+  isJsonObject(v) && typeof v.method === "string" && Array.isArray(v.global) && Array.isArray(v.caveats);
+
+function ExplanationWaterfall({local}: {local: NonNullable<Explanation["local"]>}) {
+  const steps = local.contributions.map((row, index) => {
+    const before = local.base_value + local.contributions.slice(0, index)
+      .reduce((sum, previous) => sum + previous.contribution, 0);
+    return {label: row.feature, before, after: before + row.contribution, change: row.contribution};
+  });
+  const rows = [
+    {label: "Expected output", before: 0, after: local.base_value, change: local.base_value},
+    ...steps,
+    {label: "Explained output", before: 0, after: local.output, change: local.output},
+  ];
+  const min = Math.min(0, ...rows.flatMap(row => [row.before, row.after]));
+  const max = Math.max(0, ...rows.flatMap(row => [row.before, row.after]));
+  const width = Math.max(max - min, 1e-12);
+  return (
+    <figure className="space-y-3 rounded-md border border-border p-4">
+      <figcaption>
+        <h3 className="text-sm font-medium">Additive waterfall</h3>
+        <p className="text-xs text-muted-foreground">Each bar spans the model output before and after a signed contribution.</p>
+      </figcaption>
+      <ul className="space-y-2">
+        {rows.map((row, index) => {
+          const total = index === 0 || index === rows.length - 1;
+          const left = 100 * (Math.min(row.before, row.after) - min) / width;
+          const span = 100 * Math.abs(row.after - row.before) / width;
+          return (
+            <li key={index} className="grid grid-cols-[minmax(72px,1fr)_2fr_minmax(58px,auto)] items-center gap-2 text-xs"
+                aria-label={`${row.label}: ${format(row.before)} to ${format(row.after)}`}>
+              <span className="break-words">{row.label}</span>
+              <div className="relative h-5 rounded bg-muted" aria-hidden="true">
+                <div className={`absolute h-full rounded ${total ? "bg-primary" : row.change >= 0 ? "bg-success" : "bg-destructive"}`}
+                     style={{left: `${left}%`, width: `${span}%`}} />
+              </div>
+              <span className="text-right font-mono">{!total && row.change > 0 ? "+" : ""}{format(row.change)}</span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-muted-foreground">Output range {format(min)} to {format(max)}</p>
+    </figure>
+  );
+}
+
+function ExplanationPanel({project, experiment, model}: {project: LiveProject; experiment: Experiment; model: Model}) {
+  const {api} = useAuth();
+  const base = `${path(project.id)}/${experiment.id}/explanations` as const;
+  const jobs = useResource(base, isExplanationJobs);
+  const [method, setMethod] = useState("permutation");
+  const [budget, setBudget] = useState(60);
+  const [sample, setSample] = useState(32);
+  const [background, setBackground] = useState(24);
+  const [selected, select] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const active = jobs.data?.items.some(job => activeJob(job.status));
+  const completed = jobs.data?.items.filter(job => job.status === "completed") ?? [];
+  const selectedJob = completed.find(job => job.id === selected) ?? completed[0];
+  const result = useResource(selectedJob ? `${base}/${selectedJob.id}/result` : null, isExplanation);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(jobs.refresh, 1500);
+    return () => clearInterval(timer);
+  }, [active, jobs.refresh]);
+  const request = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const job = await api(base, isExplanationJob, {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({model_id: model.id, method, budget_seconds: budget, sample_size: sample, background_size: background})});
+      select(job.id);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      jobs.refresh();
+      setBusy(false);
+    }
+  };
+  const cancel = async (job: ExplanationJob) => {
+    try {
+      await api(`${pathProject(project.id)}/jobs/${job.id}/cancel`, isExplanationJob, {method: "POST"});
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      jobs.refresh();
+    }
+  };
+  const data = result.data;
+  return <Panel title="Model explainability" description="Request a private, bounded explanation for this fitted model. Explanation work shares the training queue and can be cancelled independently.">
+    <ErrorList errors={[error, jobs.error ? errorMessage(jobs.error) : "", result.error ? errorMessage(result.error) : ""].filter(Boolean)} />
+    <div className="flex flex-wrap gap-3 items-end">
+      <Field id="explanation-method" label="Explainability method">
+        <NativeSelect id="explanation-method" value={method} onChange={e => setMethod(e.target.value)}>
+          <option value="permutation">Permutation importance</option>
+          {!model.algorithm.startsWith("sgd") && <option value="shap">SHAP (binary classification or regression)</option>}
+        </NativeSelect>
+      </Field>
+      <Field id="explanation-budget" label="Budget (seconds)">
+        <Input id="explanation-budget" type="number" min={20} max={120} value={budget} onChange={e => setBudget(Number(e.target.value))} />
+      </Field>
+      <Field id="explanation-sample" label="Held-out sample rows">
+        <Input id="explanation-sample" type="number" min={10} max={64} value={sample} onChange={e => setSample(Number(e.target.value))} />
+      </Field>
+      {method === "shap" && <Field id="explanation-background" label="Development background rows">
+        <Input id="explanation-background" type="number" min={10} max={32} value={background} onChange={e => setBackground(Number(e.target.value))} />
+      </Field>}
+      <Button disabled={busy} onClick={() => void request()}>Request explanation</Button>
+    </div>
+    <DataTable caption="Explanation requests" rows={jobs.data?.items ?? []} rowKey={j => j.id} columns={[
+      {label: "Method", cell: j => j.config?.method ?? "Explanation"},
+      {label: "Status", cell: j => <span role="status">{j.status} · {j.failure_message ?? j.stage}</span>},
+      {label: "Action", cell: j => activeJob(j.status) && j.status !== "cancel_requested" ? <Button variant="outline" onClick={() => void cancel(j)}>Cancel explanation</Button> : j.status === "completed" ? <Button variant="outline" onClick={() => select(j.id)}>View explanation</Button> : null},
+    ]} />
+    {data && <>
+      <p className="text-sm">{data.method} · {data.sample_rows} held-out observations{data.output_scale && ` · ${data.output_scale}`}{data.explained_class && ` · Class ${data.explained_class}`}</p>
+      <Chart title="Global feature importance" description={data.method === "shap" ? "Mean absolute grouped SHAP contribution on the sampled test observations." : "Decrease in primary metric performance after permuting each original feature."}
+        kind="bar" data={data.global.map(row => ({feature: row.feature, importance: row.importance}))}
+        x="feature" series={[{key: "importance", name: "Importance"}]} />
+      {data.native_tree_importance && <Chart title="Native tree importance" description="Grouped impurity-based importance from the fitted estimator."
+        kind="bar" data={data.native_tree_importance} x="feature" series={[{key: "importance", name: "Impurity importance"}]} />}
+      {data.native_linear_coefficients && <details><summary>Native linear coefficients</summary><p className="text-sm text-muted-foreground">{data.native_linear_coefficients.representation}</p>
+        <pre className="overflow-x-auto text-xs">{JSON.stringify(data.native_linear_coefficients, null, 2)}</pre></details>}
+      {data.sampled_contributions && <Chart title="Sampled SHAP contributions" description="Signed contributions for sampled held-out observations, displayed for up to eight original features."
+        kind="scatter" data={data.sampled_contributions.flatMap(row => row.slice(0, 8).map((contribution, index) => ({feature: index + 1, label: data.global[index].feature, contribution})))}
+        x="feature" xLabel="Feature index" series={[{key: "contribution", name: "SHAP contribution"}]} />}
+      {data.local && <>
+        <Stats items={[{label: "Prediction", value: data.local.prediction}, {label: "Base output", value: format(data.local.base_value)}, {label: "Explained output", value: format(data.local.output)}]} />
+        <Chart title="Individual prediction contributions" description="Signed contributions grouped by original feature; their sum plus the base equals the explained output."
+          kind="bar" data={data.local.contributions.map(row => ({feature: row.feature, contribution: row.contribution}))}
+          x="feature" series={[{key: "contribution", name: "Contribution"}]} />
+        <DataTable caption="Individual feature contributions" rows={data.local.contributions} rowKey={row => row.feature} columns={[
+          {label: "Feature", cell: row => row.feature}, {label: "Value", cell: row => row.value ?? "Missing"},
+          {label: "Contribution", cell: row => format(row.contribution)},
+        ]} />
+        <ExplanationWaterfall local={data.local} />
+        {data.local.probabilities && <Stats items={Object.entries(data.local.probabilities).map(([label,value]) => ({label: `Probability ${label}`, value: format(value)}))} />}
+      </>}
+      {data.caveats.map(caveat => <Notice key={caveat} tone="info">{caveat}</Notice>)}
+    </>}
+  </Panel>;
+}
+
+export function LiveExplanations({project}: {project: LiveProject}) {
+  const experiments = useResource(path(project.id), isExperimentList);
+  const models = experiments.data?.items.filter(item => item.model) ?? [];
+  const [selected, select] = useState("");
+  const item = models.find(model => model.id === selected) ?? models[0];
+  return <div className="space-y-5">
+    <PageHeader title="Explainability" eyebrow={project.name} description="Inspect private explanations for completed model versions." />
+    {experiments.error != null && <ErrorList errors={[errorMessage(experiments.error)]} />}
+    {models.length > 0 && <Field id="explanation-model" label="Model version"><NativeSelect id="explanation-model" value={item.id} onChange={event => select(event.target.value)}>
+      {models.map(model => <option key={model.id} value={model.id}>{model.config.name} · {names[model.model!.algorithm]}</option>)}
+    </NativeSelect></Field>}
+    {item?.model ? <ExplanationPanel key={item.id} project={project} experiment={item} model={item.model} /> :
+      <Notice tone="info">{experiments.loading ? "Loading completed models…" : "Complete a training experiment to request explanations."}</Notice>}
+  </div>;
+}
+
 export function LiveExperimentDetail({
   project,
   experimentId,
@@ -815,6 +1049,10 @@ export function LiveExperimentDetail({
   const job = item.job;
   const result = job?.result;
   const model = item.model;
+  const optimised = item.config.strategy === "optimised";
+  const trials = job?.trial_history ?? [];
+  const objectives = trials.filter(trial => trial.status === "completed" && trial.objective != null).map(trial => trial.objective!);
+  const bestObjective = objectives.length ? (lower.includes(item.config.metric) ? Math.min(...objectives) : Math.max(...objectives)) : null;
   const start = async () => {
     setBusy(true);
     setError("");
@@ -974,9 +1212,38 @@ export function LiveExperimentDetail({
           </p>
         )}
       </Panel>
+      {optimised && (
+        <Panel title="Optimisation trials" description="Each trial occupies a durable global budget slot before fitting. Fold scores use development data only.">
+          <Stats items={[
+            {label: "Attempted", value: `${trials.length} / ${item.config.trial_budget}`},
+            {label: "Completed", value: trials.filter(t => t.status === "completed").length},
+            {label: "Pruned", value: trials.filter(t => t.status === "pruned").length},
+            {label: "Failed or interrupted", value: trials.filter(t => ["failed", "interrupted", "timed_out", "cancelled"].includes(t.status)).length},
+            {label: "Remaining", value: Math.max(0, (item.config.trial_budget ?? 5) - trials.length)},
+            {label: activeJob(job?.status) ? "Remaining time" : "Unused time budget", value: `${Math.max(0, item.config.budget_seconds - (job?.elapsed_seconds ?? 0))}s`},
+            {label: "Best observed objective", value: format(bestObjective)},
+            {label: "Elapsed execution", value: `${job?.elapsed_seconds ?? 0}s`},
+          ]} />
+          {trials.some(t => t.objective != null) && <Chart
+            title="Trial history" description="Completed trial objective in global execution order."
+            kind="line" data={trials.filter(t => t.objective != null).map(t => ({trial: t.number, objective: t.objective!}))}
+            x="trial" series={[{key: "objective", name: item.config.metric}]}
+          />}
+          <DataTable caption="Optimisation trial history" rows={trials} rowKey={t => String(t.number)} columns={[
+            {label: "Trial", cell: t => t.number},
+            {label: "Algorithm", cell: t => names[t.algorithm]},
+            {label: "Status", cell: t => t.status + (t.number === result?.optimisation?.selected_trial ? " · Selected" : "")},
+            {label: "Folds", cell: t => `${t.folds.length} / ${item.config.cv_folds}`},
+            {label: "Mean", cell: t => format(t.objective)},
+            {label: "Std. dev.", cell: t => format(t.evaluation?.standard_deviation?.[item.config.metric])},
+            {label: "Duration (s)", cell: t => format(t.duration_seconds)},
+            {label: "Parameters and folds", cell: t => <details><summary>Inspect</summary>{t.reason && <p className="text-xs">{t.reason}</p>}<pre className="text-xs whitespace-pre-wrap">{JSON.stringify({parameters: t.parameters, folds: t.folds}, null, 2)}</pre></details>},
+          ]} />
+        </Panel>
+      )}
       <Panel
-        title="Validation leaderboard"
-        description="Baseline and candidate metrics use only validation observations. Selection freezes before held-out test evaluation."
+        title={optimised ? "Cross-validation leaderboard" : "Validation leaderboard"}
+        description={optimised ? "Baseline and best eligible trial per algorithm use the same development folds. Selection freezes before held-out evaluation." : "Baseline and candidate metrics use only validation observations. Selection freezes before held-out test evaluation."}
         action={
           <NativeSelect
             aria-label="Leaderboard sorting"
@@ -989,7 +1256,7 @@ export function LiveExperimentDetail({
         }
       >
         <DataTable
-          caption="Validation leaderboard"
+          caption={optimised ? "Cross-validation leaderboard" : "Validation leaderboard"}
           rows={candidates}
           rowKey={(c) => c.algorithm}
           columns={[
@@ -1004,6 +1271,10 @@ export function LiveExperimentDetail({
               label: item.config.metric,
               cell: (c) => format(c.evaluation?.metrics[item.config.metric]),
             },
+            ...(optimised ? [
+              {label: "CV std. dev.", cell: (c: Candidate) => format(c.evaluation?.standard_deviation?.[item.config.metric])},
+              {label: "Completed trials", cell: (c: Candidate) => c.algorithm === "baseline" ? "—" : trials.filter(t => t.algorithm === c.algorithm && t.status === "completed").length},
+            ] : []),
             { label: "Duration (s)", cell: (c) => format(c.duration_seconds) },
             {
               label: "Peak RSS (MiB)",
@@ -1032,6 +1303,7 @@ export function LiveExperimentDetail({
                         </p>
                       ),
                     )}
+                    {c.hyperparameters && <pre className="whitespace-pre-wrap text-xs">{JSON.stringify(c.hyperparameters, null, 2)}</pre>}
                   </details>
                 ),
             },
@@ -1059,6 +1331,7 @@ export function LiveExperimentDetail({
                   label: "Final estimator fit",
                   value: `${model.fit_seconds.toFixed(2)}s`,
                 },
+                ...(result?.optimisation?.selected_trial ? [{label: "Selected trial", value: result.optimisation.selected_trial}] : []),
                 {
                   label: "Execution duration",
                   value: `${result?.duration_seconds?.toFixed(2)}s`,
@@ -1095,6 +1368,7 @@ export function LiveExperimentDetail({
             />
             <EvaluationCharts evaluation={model.evaluation} />
           </Panel>
+          <ExplanationPanel project={project} experiment={item} model={model} />
         </>
       )}
       <Panel title="Stored configuration">

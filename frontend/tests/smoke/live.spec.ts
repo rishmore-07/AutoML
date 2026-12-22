@@ -815,3 +815,62 @@ test("completed evaluation counts reflect actual fitted candidates", async ({
   await screenshot(page, "phase4-failed", execution);
   expect(errors).toEqual([]);
 });
+
+test("optimised training and private model explanations", async ({page, request}) => {
+  test.setTimeout(180_000);
+  const api = "http://127.0.0.1:18000/api/v1";
+  const headers = {Authorization: `Bearer ${issueLocalToken("alice")}`};
+  const project = await request.post(`${api}/projects`, {headers, data: {name: "Phase 5 browser"}});
+  expect(project.status()).toBe(201);
+  const base = `/projects/${(await project.json()).id}`;
+  const rows = ["feature,category,target", ...Array.from({length: 150}, (_, i) => `${i % 15},g-${i % 3},${2 * (i % 15) + 5}`)].join("\n");
+  const uploaded = await request.post(`${api}${base}/datasets/upload?filename=advanced.csv`, {headers, data: Buffer.from(rows)});
+  expect(uploaded.status()).toBe(201);
+  const datasetId = (await uploaded.json()).id;
+  const dataset = `${api}${base}/datasets/${datasetId}`;
+  expect((await request.post(`${dataset}/profile`, {headers})).status()).toBe(200);
+  expect((await request.patch(`${dataset}/target`, {headers, data: {column: "target", task: "regression"}})).status()).toBe(200);
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto(`${base}/experiments`);
+  await signIn(page, "alice");
+  await page.getByLabel("Training dataset").selectOption(datasetId);
+  await page.getByLabel("Experiment name").fill("Optimised regression");
+  await page.getByLabel("Training strategy").selectOption("optimised");
+  await page.getByLabel("Global trial budget").fill("3");
+  await screenshot(page, "phase5-configuration", page.getByRole("heading", {name: "Experiment configuration"}).locator("xpath=ancestor::section[1]"));
+  await page.getByRole("button", {name: "Review admission"}).click();
+  await expect(page.getByRole("button", {name: "Create experiment"})).toBeEnabled();
+  await page.getByRole("button", {name: "Create experiment"}).click();
+  await page.getByRole("button", {name: "Start training"}).click();
+  await expect(page.getByRole("heading", {name: "Optimisation trials"})).toBeVisible();
+  await expect(page.getByRole("status").filter({hasText: /running|claimed|queued/i})).toBeVisible();
+  await screenshot(page, "phase5-active", page.getByRole("heading", {name: "Training execution"}).locator("xpath=ancestor::section[1]"));
+  execFileSync("docker", [...composeArgs(), "restart", "api"], {
+    cwd: resolve(process.cwd(), ".."), stdio: "inherit", timeout: 40_000,
+  });
+  await expect.poll(async () => {
+    try { return (await request.get("http://127.0.0.1:18000/health")).status(); }
+    catch { return 0; }
+  }, {timeout: 30_000}).toBe(200);
+  await expect(page.getByRole("heading", {name: "Selected model", exact: true})).toBeVisible({timeout: 100_000});
+  await expect(page.getByRole("heading", {name: "Cross-validation leaderboard"})).toBeVisible();
+  await screenshot(page, "phase5-optimisation", page.getByRole("heading", {name: "Optimisation trials"}).locator("xpath=ancestor::section[1]"));
+  await screenshot(page, "phase5-leaderboard", page.getByRole("heading", {name: "Cross-validation leaderboard"}).locator("xpath=ancestor::section[1]"));
+  await page.getByText("Hyperparameters and dependency versions", {exact: true}).click();
+  await screenshot(page, "phase5-hyperparameters", page.getByRole("heading", {name: "Selected model", exact: true}).locator("xpath=ancestor::section[1]"));
+  await screenshot(page, "phase5-heldout", page.getByRole("heading", {name: "Final held-out test metrics"}).locator("xpath=ancestor::section[1]"));
+  await page.getByRole("button", {name: "Request explanation"}).click();
+  await expect(page.getByRole("heading", {name: "Global feature importance"})).toBeVisible({timeout: 75_000});
+  await screenshot(page, "phase5-permutation", page.getByRole("heading", {name: "Model explainability"}).locator("xpath=ancestor::section[1]"));
+  await page.goto(`${base}/explainability`);
+  await expect(page.getByRole("heading", {name: "Global feature importance"})).toBeVisible();
+  await page.getByLabel("Explainability method").selectOption("shap");
+  await page.getByRole("button", {name: "Request explanation"}).click();
+  await expect(page.getByRole("heading", {name: "Individual prediction contributions"})).toBeVisible({timeout: 75_000});
+  await screenshot(page, "phase5-shap", page.getByRole("heading", {name: "Model explainability"}).locator("xpath=ancestor::section[1]"));
+  await page.reload();
+  await expect(page.getByRole("heading", {name: "Individual prediction contributions"})).toBeVisible();
+  await page.setViewportSize({width: 390, height: 844});
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await screenshot(page, "phase5-mobile-explanation");
+});
