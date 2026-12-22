@@ -1,6 +1,6 @@
 # Project status
 
-Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) was verified locally on 2026-12-20. Phase 2 (Authentication, Projects and Dataset Engine) and Phase 3 (Core AutoML Training Engine) are implemented and verified locally as of 2026-12-22. Phase 4 durable training infrastructure is verified locally on `feat/durable-training-infrastructure`, with development sign-off on 2026-12-23 local time. Actual hosted feasibility at Phase 4.1 awaits separate owner authorization. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
+Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product Frontend and Workspace) was verified locally on 2026-12-20. Phase 2 (Authentication, Projects and Dataset Engine) and Phase 3 (Core AutoML Training Engine) are implemented and verified locally as of 2026-12-22. Phase 4 durable training infrastructure is verified locally on `feat/durable-training-infrastructure`, with development sign-off on 2026-12-23 local time. The owner deferred actual hosted feasibility at Phase 4.1 until after Phase 9 and before Phase 10. [Architecture](ARCHITECTURE.md), [decisions](DECISION_LOG.md), [design system](DESIGN_SYSTEM.md)
 
 | Checkpoint | State |
 |---|---|
@@ -19,8 +19,9 @@ Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product
 | Phase 2 | Verified locally (2026-12-22). Verified identity, persistent tenant-owned projects, private CSV/Parquet, stored statistical profiles, target confirmation and resource estimates. 113 tests passed, including seven actual Chrome tests. |
 | Phase 3 | Verified locally (2026-12-22). Authenticated CPU training, bounded resources, private immutable pipelines and held-out evaluation. 138 tests passed, including eight real Chrome tests. |
 | Phase 4 | Verified locally. Durable queue, independent worker, cancellation, recovery, private model persistence, 147 distinct automated and real Chrome tests across verification runs, measured resources and emulated ARM64 compatibility |
-| Phase 4.1 | Research and hosted configuration prepared. Actual OCI and Supabase feasibility pending owner authorization |
-| Phases 5–10 | Pending |
+| Phase 4.1 | Research and hosted configuration prepared. Owner deferred actual feasibility to after Phase 9 and before Phase 10 |
+| Phase 5 | Implementation and local verification in progress on `feat/advanced-automl-explainability` |
+| Phases 6–10 | Pending |
 
 ## Workspace and integrity
 
@@ -251,4 +252,4 @@ The full authenticated benchmark, focused checksum/reload benchmark and private 
 
 **LOCAL PHASE 4 COMPLETE — CLOUD FEASIBILITY PENDING**
 
-All local acceptance criteria are demonstrated by the implementation, benchmark and verification evidence. Lightweight remains the enabled resource profile. The documented single-host lifetime guard and sampled resource limits determine the supported execution envelope. Phase 4.1 requires authorized OCI capacity and billing verification, native ARM64 execution, hosted Supabase connectivity and identity, persistent private storage, HTTPS, and deployment-specific fault and resource measurements before Phase 5 advances. No OCI or Supabase resource was provisioned during this checkpoint.
+All local acceptance criteria are demonstrated by the implementation, benchmark and verification evidence. Lightweight remains the enabled resource profile. The documented single-host lifetime guard and sampled resource limits determine the supported execution envelope. Phase 4.1 requires authorized OCI capacity and billing verification, native ARM64 execution, hosted Supabase connectivity and identity, persistent private storage, HTTPS, and deployment-specific fault and resource measurements. The owner subsequently deferred that checkpoint to after Phase 9 and before Phase 10. No OCI or Supabase resource was provisioned during this checkpoint.

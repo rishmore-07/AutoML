@@ -1,0 +1,9 @@
+# Isolated comparator only. Base image provides the shared numerical stack.
+flaml==2.8.0 \
+    --hash=sha256:ea798a55929d8d0381183d23255bfcb53da01a7829bbb18d674c637a27ecced4
+# Native AutoML imports these modules even with sklearn-only estimators.
+# AMD64 benchmark environment. The CPU wheel avoids GPU runtime dependencies.
+lightgbm==4.7.0 \
+    --hash=sha256:d23e922acd891e77212e4d0fbcee9ba973c96dee479491341d05ba595357ebb7
+xgboost-cpu==2.1.4 \
+    --hash=sha256:ac3281127b2f77f6c62e8699216b0974a1c4a442ee6162eb94256c01df7cd1f5

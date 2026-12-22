@@ -34,3 +34,7 @@ The owner selected OCI Always Free Ampere A1 Flex on Ubuntu, targeting 2 OCPUs a
 ## Phase 4 implementation
 
 Next.js submits admitted immutable experiments to FastAPI, which returns a durable PostgreSQL job with HTTP 202. The independent `app.training.service` worker polls the database and runs the existing Phase 3 engine, including through API restarts and page navigation. The worker and the API's dataset-processing subprocesses share a lifetime lock on the same private Linux storage volume. PostgreSQL owns scheduling, active-slot uniqueness, leases and fencing. The shared lock additionally proves local process termination before expired work is reclaimed. This deployment requires one Linux host and one shared persistent filesystem. Uncertainty across hosts quarantines the active slot. See [resource management](RESOURCE_MANAGEMENT.md) and [database design](DATABASE_DESIGN.md).
+
+## Phase 5 extension
+
+The worker selects Quick Training or an isolated Optimised Training child. Optuna and SHAP imports occur only in relevant child stages. Trial observations cross a bounded attempt-specific atomic progress file and receive a PostgreSQL acknowledgement before computation proceeds. Explanation jobs share the same single-slot queue, lease, cancellation and private storage. The authenticated API manages experiment and explanation metadata and verifies explanation artifact integrity on retrieval. [ML engine](ML_ENGINE_DESIGN.md), [API](API_SPECIFICATION.md).

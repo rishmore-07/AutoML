@@ -20,7 +20,7 @@ Include ordinary classification, rare-positive classification, regression, a hig
 | Recovery | Force timeout, kill, lease loss and restart. Record duplicate submissions, cancelled jobs, result and artifact recovery, terminal status and rejected stale writes |
 | Public feasibility | Test API latency under worker load, external auth, HTTPS and verified billing configuration on the selected deployment |
 
-Treat OOMs, invalid models, timeouts and skipped candidates as outcomes in the report. Record actual rows and candidate counts. Report ingestion, profiling, fit and inference limits independently. The [resource profiles](RESOURCE_MANAGEMENT.md) are unverified ceilings and the [early Oracle checkpoint](DEPLOYMENT.md) establishes infrastructure feasibility before public release.
+Treat OOMs, invalid models, timeouts and skipped candidates as outcomes in the report. Record actual rows and candidate counts. Report ingestion, profiling, fit and inference limits independently. The [resource profiles](RESOURCE_MANAGEMENT.md) are design ceilings and the [deferred Oracle checkpoint](DEPLOYMENT.md) establishes infrastructure feasibility after Phase 9 and before public release.
 
 ## Phase 3 measured training
 
@@ -116,3 +116,19 @@ The focused `./scripts/benchmark-durable.ps1 -Quick` run independently completed
 | 250,000 × 9 | Final refit failed at memory threshold | 24.41 | 314.9 in completed stages | — | — |
 
 At 250,000 rows both validation fits completed, then the supervisor rejected the final stage because measured child RSS exceeded 340 MiB. The failed stage did not return a complete resource observation or publish a model. The probe stopped at that boundary and did not attempt 500,000 or 1,000,000 rows. This establishes a narrow 100,000-row private research result and a memory-limited failure at 250,000 rows. Standard and Large remain disabled pending broader shape, preprocessing and estimator benchmarks and explicit approval. The current pipeline materializes projected data and transformed partitions, including for SGD. See [larger dataset strategy](LARGE_DATASET_STRATEGY.md).
+
+## Phase 5 comparison harness
+
+`backend/tests/benchmark_advanced.py` generates the Phase 3/4 deterministic fixtures and bundled Breast Cancer Wisconsin data. Quick and Optimised use the actual Studio executor. The FLAML controlled mode uses its tuning interface with the Studio search spaces, independent fold pipelines, identical split and primary metric. Native mode delegates model selection and internal evaluation/preprocessing to FLAML and restricts its documented estimator family. The external driver enforces process RSS, scratch and elapsed thresholds, records failures and retains only JSON observations. Run the locked benchmark-only `benchmarks/Dockerfile.phase5` image with a 512 MiB container and one numerical thread. Dataset provenance and actual results are recorded in the Phase 5 status evidence.
+
+The benchmark uses scikit-learn 1.10.0's bundled Iris (150 rows, four features), Diabetes (442 rows, ten features) and Breast Cancer Wisconsin Diagnostic (569 rows, 30 features). The diabetes fixture retains the library's upstream normalisation for comparability with Phase 4. Application preprocessing is fitted inside each development fold. Iris originated with R. A. Fisher (1936), and the Wisconsin dataset with Wolberg, Mangasarian, Street and Street (1993). The UCI source releases are CC BY 4.0. No raw dataset copy is committed. Synthetic fixtures use seed 42 and controlled mixtures of numerical and categorical features, missingness and cardinality. [Scikit-learn datasets](https://scikit-learn.org/stable/datasets/toy_dataset.html), [Iris source](https://archive.ics.uci.edu/dataset/53/iris), [Wisconsin source](https://doi.org/10.24432/C5DW2B).
+
+Reproduce on Linux AMD64 or Docker Desktop using:
+
+```powershell
+docker build --target test -t automl-studio-backend:phase5-test backend
+docker build -f benchmarks/Dockerfile.phase5 -t automl-studio-benchmark:phase5 benchmarks
+docker run --rm --network none --memory 512m --cpus 1.5 -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 automl-studio-benchmark:phase5 python -m tests.benchmark_advanced
+```
+
+For the authenticated API, worker latency and persistent restart evidence, run `scripts/benchmark-durable.ps1 -Advanced` using its uniquely named disposable Compose project. For private optimised scaling, run `python -m tests.benchmark_scaling --optimised` in the locked test image with the same container envelope.

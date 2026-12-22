@@ -21,9 +21,9 @@ Vercel is the frontend candidate subject to use eligibility. Hobby is personal a
 
 Oracle documentation reviewed 17 December 2026 lists 1,500 OCPU-hours and 9,000 GB-hours monthly for A1 Flex, equivalent to 2 OCPUs and 12 GB on an Always Free tenancy. It lists 200 GB of block volume storage including boot volumes and an object-storage allowance of 20 GB combined for an Always Free-only account, with 50,000 API requests monthly. Trial or paid configurations use different storage terms. Oracle documents home-region and idle reclamation constraints, and credit/debit card identity verification with possible temporary authorisation holds. Confirm the display and limits in the intended account, home-region capacity, image selection, real provisioning, and that every proposed resource remains eligible without paid billing. Account eligibility, actual card verification, provisioning and capacity remain unverified. [OCI Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm), [OCI signup FAQ](https://www.oracle.com/cloud/free/faq/)
 
-## Early Oracle feasibility checkpoint 4.1
+## Deferred Oracle feasibility checkpoint 4.1
 
-Run after the first working classification and regression pipelines and durable worker, before Phase 5. Use synthetic or eligible public fixtures. Obtain cloud authorisation separately. Capture actual output, date, region and billing plan, image digests and architectures, limits, stage timings and failure evidence.
+Run after Phase 9 and before Phase 10 as directed by the owner. Use synthetic or eligible public fixtures. Obtain cloud authorisation separately. Capture actual output, date, region and billing plan, image digests and architectures, limits, stage timings and failure evidence.
 
 1. Build and smoke-test both platform images, deploy the native ARM64 build and record resolved dependencies and CPU/memory limits. Confirm HTTPS and a successful sign-in by a new external user, including tenant boundaries.
 2. Run real classification and regression jobs with browser-independent job state. Poll the API during training and verify held-out predictions through a controlled private pipeline reload. Record API responsiveness, training duration, peak process-tree RAM, container memory, CPU utilisation, and persistent disk and scratch usage.

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Quick)
+param([switch]$Quick, [switch]$Advanced)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'backend-context.ps1')
@@ -40,6 +40,7 @@ try {
     docker stats --no-stream --format '{{.Name}} {{.MemUsage}} CPU={{.CPUPerc}}' "${project}-api-1" "${project}-worker-1" "${project}-worker-2" "${project}-postgres-1"
     $benchmarkArgs=@('run','--rm','--build','--entrypoint','python','tests','-m','tests.benchmark_queue')
     if($Quick){$benchmarkArgs += '--quick'}
+    if($Advanced){$benchmarkArgs += '--advanced'}
     Invoke-BenchmarkCompose @benchmarkArgs
     foreach ($service in 'api','worker','postgres') {
         Write-Host "$service cgroup peak memory bytes and CPU statistics"
@@ -52,6 +53,7 @@ try {
     Invoke-BenchmarkCompose up -d --wait --wait-timeout 60 --scale worker=2 api worker
     $restartArgs=@('run','--rm','--entrypoint','python','tests','-m','tests.benchmark_queue','--check-persisted')
     if($Quick){$restartArgs += '--quick'}
+    if($Advanced){$restartArgs += '--advanced'}
     Invoke-BenchmarkCompose @restartArgs
 } finally {
     try { Invoke-BenchmarkCompose down --volumes } finally {

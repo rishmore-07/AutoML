@@ -81,3 +81,7 @@ Select a profiled dataset with confirmed task from a private project's Experimen
 ## Phase 4 asynchronous jobs
 
 Start training submits an owner-scoped durable job with HTTP 202 and an idempotency key. The worker continues when the experiment is closed or the API restarts. Return to Experiment history or open the experiment again to retrieve queued, running, retry, cancelled, failed or completed state. Active snapshots show the actual execution stage, elapsed execution, completed evaluations against planned evaluations, attempt and last heartbeat. The count includes the completed baseline and completed candidate evaluations, while skipped and failed candidates retain their individual status. Cancellation is available for queued and running jobs. Local test identity uses session storage, so a newly opened browser tab may require sign-in. Polling stops after a terminal state and slows on transient failures. Hosted provider sign-in remains subject to owner configuration.
+
+## Phase 5 live workspace
+
+The private Experiments route provides Quick/Optimised training strategy, search sampler, trial and fold configuration, admission, durable progress, a trial table and chart, and separate selection and held-out evaluation metrics. Completed model pages and the linked project Explainability route provide on-demand model selection, method and resource controls, global importance and individual SHAP contributions when supported. Demo fixtures retain the separate demo namespace.

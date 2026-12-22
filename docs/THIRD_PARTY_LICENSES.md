@@ -22,3 +22,9 @@ Pending verification covers locked dependencies and the final SBOM, native wheel
 Installed wheel metadata confirms scikit-learn 1.10.0, Joblib 1.6.0, Threadpoolctl 3.8.0 and Cloudpickle 3.1.3 (BSD-3-Clause), Narwhals 2.31.0 (MIT) and SciPy 1.18.1 (BSD-3-Clause with bundled OpenBLAS, LAPACK, GCC runtime exception and libquadmath notices). Preserve the shipped wheel notices for distribution. The benchmark accesses the Iris and Diabetes examples already supplied by scikit-learn; no independently sourced or copied dataset files are checked in. See [scikit-learn bundled datasets](https://scikit-learn.org/stable/datasets/toy_dataset.html) and [SciPy licensing](https://github.com/scipy/scipy/blob/main/LICENSE.txt).
 
 Phase 4 reuses all pinned Python and frontend packages. PostgreSQL, Linux process management and the standard library implement the scheduler and supervisor. The optional hosted proxy template refers to Caddy (Apache-2.0). Its selected image digest and distribution notices remain part of authorized hosted verification. [Caddy license](https://github.com/caddyserver/caddy/blob/master/LICENSE)
+
+## Phase 5 locked additions
+
+Optuna 5.1.0 and SHAP 0.54.1 declare MIT licenses, as do Colorlog 6.12.0, PyYAML 6.0.5 and Slicer 0.0.8. Packaging 26.4 declares Apache-2.0 OR BSD-2-Clause. tqdm 4.70.2 declares MPL-2.0 AND MIT. The isolated benchmark image uses FLAML 2.8.0 and LightGBM 4.7.0 (MIT), XGBoost CPU 2.1.4 (Apache-2.0) and Debian libgomp1 14.2.0-19. Retain wheel and operating-system distribution notices, applicable source obligations and the final release SBOM. [Slicer](https://pypi.org/project/slicer/0.0.8/), [LightGBM](https://github.com/lightgbm-org/LightGBM/blob/main/LICENSE), [FLAML notices](https://github.com/microsoft/FLAML/blob/main/NOTICE.md).
+
+The installer lock pins pip 26.3.1 (MIT with bundled dependency notices), addressing advisory findings for the base image's previous installer.

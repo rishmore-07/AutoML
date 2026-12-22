@@ -1,5 +1,6 @@
 """Private generated-only scaling probes. Public admission limits remain unchanged."""
 
+import argparse
 import asyncio
 import json
 import tempfile
@@ -14,7 +15,7 @@ from app.training.contracts import ExperimentConfig
 from app.training.executor import execute
 
 
-async def run():
+async def run(optimised=False):
     for rows in (50_000, 100_000, 250_000):
         rng = np.random.default_rng(42)
         features = [f"x{i}" for i in range(8)]
@@ -33,6 +34,8 @@ async def run():
             features=features + ["category"],
             algorithms=["ridge"],
             budget_seconds=120,
+            strategy="optimised" if optimised else "quick",
+            trial_budget=3,
         )
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -46,19 +49,31 @@ async def run():
             async def update(stage, results):
                 pass
 
+            history = []
+
+            async def event(observation):
+                if observation["status"] == "started":
+                    history.append(observation | {"status": "running"})
+                else:
+                    history[-1].update(observation)
+
             result = await execute(
                 config,
                 root / "data.parquet",
                 directory,
                 dict.fromkeys(features, "numerical") | {"category": "categorical"},
                 update,
+                on_event=event,
             )
             measured = [result["preparation"], *result["candidates"], result["final"]]
             peak = max((item.get("peak_rss_kib", 0) for item in measured if item), default=0)
+            peak = max(peak, (result.get("optimisation") or {}).get("search_peak_rss_kib", 0))
             print(
                 json.dumps(
                     {
                         "rows": rows,
+                        "strategy": config.strategy,
+                        "trials": history,
                         "input_width": len(features) + 1,
                         "status": result["status"],
                         "error": result["error"],
@@ -89,4 +104,6 @@ async def run():
 
 
 if __name__ == "__main__":
-    asyncio.run(run())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--optimised", action="store_true")
+    asyncio.run(run(parser.parse_args().optimised))

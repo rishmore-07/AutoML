@@ -19,3 +19,7 @@ Phase 4's private generated scaling probe (`python -m tests.benchmark_scaling`) 
 - Split before representative training-only sampling. Record seed, policy, actual row counts and evaluation partition coverage. Incremental training requires a compatible estimator and preprocessing path. Persist only bounded artifacts.
 
 Benchmark intake, profiling and training separately on the same deployment profile. Include wide, sparse, imbalanced and high-cardinality fixtures. [Benchmarking](BENCHMARKING_STRATEGY.md)
+
+## Phase 5 search scalability
+
+Cross-validation repeats fits and adds numerical/study overhead. Public Lightweight constraints remain unchanged. The private benchmark harness records observed failures and does not expand admission. Sparse preprocessing and smaller trial/feature budgets are available within the public bounds. Optimisation operates in memory over admitted data and is not an out-of-core engine.

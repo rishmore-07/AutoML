@@ -60,7 +60,7 @@ async def probe(client, routes, samples):
     await asyncio.gather(*(one(name, route) for name, route in routes.items()))
 
 
-async def run(client, quick=False):
+async def run(client, quick=False, advanced=False):
     project = await call(client, "POST", "/api/v1/projects", 201, json={"name": NAME})
     base = "/api/v1/projects/" + project["id"]
     for name, frame, task, features, _ in fixtures():
@@ -103,6 +103,8 @@ async def run(client, quick=False):
             else ["ridge", "regression_tree"],
             "budget_seconds": 120,
         }
+        if advanced:
+            config.update(strategy="optimised", sampler="random", trial_budget=3, cv_folds=3)
         experiment = await call(client, "POST", base + "/experiments", 201, json=config)
         detail = base + "/experiments/" + experiment["id"]
         idle, active = {}, {}
@@ -170,9 +172,52 @@ async def run(client, quick=False):
             raise RuntimeError(
                 f"Benchmark {name} failed: {job['status']} {job.get('failure_message')}"
             )
+        training_elapsed = perf_counter() - started
         for _ in range(5):
             await probe(client, {"job": job_path}, idle)
         result = job["result"]
+        explanation_measurement = None
+        explanation_latencies = {}
+        if advanced:
+            method = "permutation" if task == "classification" else "shap"
+            explanation = await call(
+                client,
+                "POST",
+                detail + "/explanations",
+                202,
+                json={
+                    "model_id": full["model"]["id"],
+                    "method": method,
+                },
+            )
+            explanation_path = base + "/jobs/" + explanation["id"]
+            explanation_started = perf_counter()
+            while True:
+                explanation = await call(client, "GET", explanation_path)
+                if explanation["status"] not in {
+                    "queued",
+                    "claimed",
+                    "running",
+                    "retry_wait",
+                    "cancel_requested",
+                }:
+                    break
+                if perf_counter() - explanation_started > 90:
+                    raise RuntimeError("Explanation benchmark client deadline exceeded")
+                if explanation["status"] == "running":
+                    await probe(
+                        client, routes | {"explanation": explanation_path}, explanation_latencies
+                    )
+                await asyncio.sleep(0.25)
+            assert explanation["status"] == "completed", explanation
+            artifact = await call(
+                client, "GET", detail + "/explanations/" + explanation["id"] + "/result"
+            )
+            explanation_measurement = explanation["result"] | {
+                "sample_rows": artifact["sample_rows"],
+                "method": method,
+                "elapsed_seconds": perf_counter() - explanation_started,
+            }
         stages = [result["preparation"], *result["candidates"], result["final"]]
         measures = [
             {
@@ -216,7 +261,7 @@ async def run(client, quick=False):
                         datetime.fromisoformat(job["started_at"])
                         - datetime.fromisoformat(job["created_at"])
                     ).total_seconds(),
-                    "elapsed_seconds": perf_counter() - started,
+                    "elapsed_seconds": training_elapsed,
                     "execution_seconds": result["duration_seconds"],
                     "winner": result["winner"],
                     "split": result["preparation"]["split"],
@@ -225,12 +270,16 @@ async def run(client, quick=False):
                     "active_api": summary(active),
                     "profiling_api": summary(profile_latencies),
                     "model_sha256": full["model"]["sha256"],
+                    "optimisation": result.get("optimisation"),
+                    "trials": job.get("trial_history", []),
+                    "explanation": explanation_measurement,
+                    "explanation_api": summary(explanation_latencies),
                 },
                 allow_nan=False,
             ),
             flush=True,
         )
-        if quick and name == "Diabetes":
+        if (quick or advanced) and name == "Diabetes":
             return
 
     largest = await call(
@@ -294,15 +343,31 @@ async def run(client, quick=False):
     )
 
 
-async def check_persisted(client, quick=False):
+async def check_persisted(client, quick=False, advanced=False):
     projects = await call(client, "GET", "/api/v1/projects")
     project = next(item for item in projects["items"] if item["name"] == NAME)
     results = await call(client, "GET", f"/api/v1/projects/{project['id']}/experiments")
     completed = [item for item in results["items"] if item["job"]["status"] == "completed"]
-    expected = 2 if quick else 6
+    expected = 2 if quick or advanced else 6
     assert len(completed) == expected and len(results["items"]) == expected + 1
     assert all(item["model"]["reload_verified"] for item in completed)
     assert sum(item["job"]["status"] == "cancelled" for item in results["items"]) == 1
+    if advanced:
+        for item in completed:
+            assert len(item["job"]["trial_history"]) == 3
+            detail = f"/api/v1/projects/{project['id']}/experiments/{item['id']}"
+            explanations = await call(client, "GET", detail + "/explanations")
+            assert len(explanations["items"]) == 1
+            explanation = explanations["items"][0]
+            assert explanation["status"] == "completed"
+            artifact = await call(
+                client, "GET", detail + "/explanations/" + explanation["id"] + "/result"
+            )
+            assert artifact["model_id"] == item["model"]["id"] and artifact["global"]
+        print(
+            "Persisted optimisation trials and explanation artifacts verified after stack restart.",
+            flush=True,
+        )
     settings = Settings(
         _env_file=None, app_env="test", database_url=os.environ["TEST_DATABASE_URL"]
     )
@@ -358,7 +423,7 @@ async def check_persisted(client, quick=False):
         await engine.dispose()
 
 
-async def main(persisted, quick):
+async def main(persisted, quick, advanced):
     settings = Settings(
         _env_file=None,
         app_env="test",
@@ -371,14 +436,15 @@ async def main(persisted, quick):
         timeout=60,
     ) as client:
         if persisted:
-            await check_persisted(client, quick)
+            await check_persisted(client, quick, advanced)
         else:
-            await run(client, quick)
+            await run(client, quick, advanced)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--check-persisted", action="store_true")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--advanced", action="store_true")
     args = parser.parse_args()
-    asyncio.run(main(args.check_persisted, args.quick))
+    asyncio.run(main(args.check_persisted, args.quick, args.advanced))
