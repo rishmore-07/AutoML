@@ -395,6 +395,7 @@ async def cancel(project_id: UUID, job_id: UUID, session: Db, user: Actor):
     await session.commit()
     experiment = await experiment_for(session, user, project_id, job.experiment_id)
     if job.job_type == "explanation":
+        await session.refresh(job)
         return experiment_json(experiment, job)["job"]
     return await details(session, experiment)
 

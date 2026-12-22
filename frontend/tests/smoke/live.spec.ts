@@ -843,7 +843,7 @@ test("optimised training and private model explanations", async ({page, request}
   await page.getByRole("button", {name: "Create experiment"}).click();
   await page.getByRole("button", {name: "Start training"}).click();
   await expect(page.getByRole("heading", {name: "Optimisation trials"})).toBeVisible();
-  await expect(page.getByRole("status").filter({hasText: /running|claimed|queued/i})).toBeVisible();
+  await expect(page.getByRole("status").filter({hasText: /running.*(Cross-validating|Trial)/i})).toBeVisible({timeout: 30_000});
   await screenshot(page, "phase5-active", page.getByRole("heading", {name: "Training execution"}).locator("xpath=ancestor::section[1]"));
   execFileSync("docker", [...composeArgs(), "restart", "api"], {
     cwd: resolve(process.cwd(), ".."), stdio: "inherit", timeout: 40_000,

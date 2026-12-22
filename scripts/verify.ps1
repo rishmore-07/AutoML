@@ -4,13 +4,15 @@ param(
     [string]$Suite = 'All',
     [switch]$Browser,
     [switch]$ReuseFrontendInstall,
-    [string]$BrowserTestFilter
+    [string]$BrowserTestFilter,
+    [string]$PostgresTestFilter
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Suite -eq 'Browser') { $Browser = $true }
 if ($Browser -and $Suite -notin 'All', 'Browser') { throw 'Browser verification requires a frontend build and disposable backend stack.' }
 if ($BrowserTestFilter -and -not $Browser) { throw 'BrowserTestFilter requires browser verification.' }
+if ($PostgresTestFilter -and $Suite -notin 'All','Postgres') { throw 'PostgresTestFilter requires PostgreSQL verification.' }
 if ($ReuseFrontendInstall -and $Suite -notin 'All', 'Frontend', 'Browser') { throw 'Frontend installation can only be reused in a suite that checks the frontend.' }
 $npm = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -131,7 +133,11 @@ function Test-Postgres {
         $mount = @($mounts | Where-Object { $_.Destination -eq '/var/lib/postgresql/data' })
         if ($mount.Count -ne 1 -or $mount[0].Type -ne 'tmpfs') { throw 'Test PostgreSQL must use tmpfs.' }
         if ($Suite -ne 'Browser') {
-            Invoke-Step 'PostgreSQL integration and migration checks' 'docker' ($compose + @('run', '--rm', '--build', 'tests'))
+            $postgresArgs = $compose + @('run', '--rm', '--build', 'tests')
+            if ($PostgresTestFilter) {
+                $postgresArgs += @('python', '-m', 'pytest', '-m', 'postgres', '-p', 'no:cacheprovider', '-k', $PostgresTestFilter, '--tb=short', '--show-capture=no')
+            }
+            Invoke-Step 'PostgreSQL integration and migration checks' 'docker' $postgresArgs
         }
 
         if ($Browser) {
