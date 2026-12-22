@@ -6,6 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'backend-context.ps1')
 if (-not $env:LOCALAPPDATA) { throw 'Set LOCALAPPDATA to your Windows local application data folder.' }
 $dbEnv = Join-Path $env:LOCALAPPDATA 'AutoMLStudio/database.env'
 if (-not (Test-Path -LiteralPath $dbEnv -PathType Leaf)) {
@@ -31,13 +32,20 @@ function Test-DevelopmentApi {
     }
 }
 
+$previousContext = [Environment]::GetEnvironmentVariable('STUDIO_BACKEND_BUILD_CONTEXT')
+$temporaryContext = $null
+try {
+if ($Action -in 'Start','Migrate') {
+    $temporaryContext = New-StudioBackendContext $root
+    $env:STUDIO_BACKEND_BUILD_CONTEXT = $temporaryContext
+}
 switch ($Action) {
     'Start' {
         Invoke-DevelopmentCompose config --quiet
         Invoke-DevelopmentCompose build api
         Invoke-DevelopmentCompose up -d --wait --wait-timeout 60 postgres
         Invoke-DevelopmentCompose run --rm migrate
-        Invoke-DevelopmentCompose up -d --wait --wait-timeout 60 api
+        Invoke-DevelopmentCompose up -d --wait --wait-timeout 60 api worker
         Test-DevelopmentApi
         Write-Host 'In another terminal, run npm.cmd ci and npm.cmd run dev -- --port 3000 from frontend/.'
     }
@@ -50,4 +58,9 @@ switch ($Action) {
         Invoke-DevelopmentCompose run --rm --build migrate
         Invoke-DevelopmentCompose run --rm migrate python -m alembic current
     }
+}
+} finally {
+    if ($null -eq $previousContext) { Remove-Item Env:STUDIO_BACKEND_BUILD_CONTEXT -ErrorAction SilentlyContinue }
+    else { $env:STUDIO_BACKEND_BUILD_CONTEXT = $previousContext }
+    Remove-StudioBackendContext $temporaryContext
 }

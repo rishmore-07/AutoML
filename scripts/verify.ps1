@@ -11,6 +11,7 @@ if ($Browser -and $Suite -ne 'All') { throw 'Browser verification requires the f
 if ($ReuseFrontendInstall -and $Suite -notin 'All', 'Frontend') { throw 'Frontend installation can only be reused in a suite that checks the frontend.' }
 $npm = if ($env:OS -eq 'Windows_NT') { 'npm.cmd' } else { 'npm' }
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'backend-context.ps1')
 $overall = [Diagnostics.Stopwatch]::StartNew()
 
 function Invoke-Step([string]$Label, [string]$Program, [string[]]$Arguments) {
@@ -84,7 +85,7 @@ function Test-Frontend {
 
 function Test-Backend {
     $image = 'automl-studio-backend:test'
-    Invoke-Step 'Backend test image' 'docker' @('build', '--target', 'test', '-t', $image, './backend')
+    Invoke-Step 'Backend test image' 'docker' @('build', '--target', 'test', '-t', $image, $env:STUDIO_BACKEND_BUILD_CONTEXT)
     Invoke-Step 'Backend Ruff lint' 'docker' @('run', '--rm', '--entrypoint', 'ruff', $image, 'check', '--no-cache', 'app', 'tests', 'alembic')
     Invoke-Step 'Backend Ruff format' 'docker' @('run', '--rm', '--entrypoint', 'ruff', $image, 'format', '--check', '--no-cache', 'app', 'tests', 'alembic')
     Invoke-Step 'Backend unit tests' 'docker' @('run', '--rm', $image)
@@ -128,10 +129,12 @@ function Test-Postgres {
 
         if ($Browser) {
             Invoke-Step 'Smoke runtime image and migration' 'docker' ($compose + @('run', '--rm', '--build', 'migrate'))
-            Invoke-Step 'Smoke API startup' 'docker' ($compose + @('up', '-d', '--wait', '--wait-timeout', '60', 'api'))
+            Invoke-Step 'Smoke API and worker startup' 'docker' ($compose + @('up', '-d', '--wait', '--wait-timeout', '60', 'api', 'worker'))
             $api = docker @compose ps -q api
             if ($LASTEXITCODE -ne 0 -or -not $api) { throw 'Disposable API container was not found.' }
-            Invoke-Step 'Idle container sample' 'docker' @('stats', '--no-stream', '--format', '{{.Name}} {{.MemUsage}} CPU={{.CPUPerc}}', $postgres, $api)
+            $worker = docker @compose ps -q worker
+            if ($LASTEXITCODE -ne 0 -or -not $worker) { throw 'Disposable worker container was not found.' }
+            Invoke-Step 'Idle container sample' 'docker' @('stats', '--no-stream', '--format', '{{.Name}} {{.MemUsage}} CPU={{.CPUPerc}}', $postgres, $api, $worker)
             $env:STUDIO_SMOKE_PROJECT = $project
             $env:STUDIO_SMOKE_ENV_FILE = $testEnv
             Push-Location (Join-Path $root 'frontend')
@@ -159,11 +162,20 @@ function Test-Postgres {
 }
 
 Push-Location $root
+$previousContext = [Environment]::GetEnvironmentVariable('STUDIO_BACKEND_BUILD_CONTEXT')
+$temporaryContext = $null
 try {
+    if ($Suite -in 'All', 'Backend', 'Postgres') {
+        $temporaryContext = New-StudioBackendContext $root
+        $env:STUDIO_BACKEND_BUILD_CONTEXT = $temporaryContext
+    }
     if ($Suite -in 'All', 'Frontend') { Test-RepositoryHygiene; Test-Frontend }
     if ($Suite -in 'All', 'Backend') { Test-Backend }
     if ($Suite -in 'All', 'Postgres') { Test-Postgres }
 } finally {
+    if ($null -eq $previousContext) { Remove-Item Env:STUDIO_BACKEND_BUILD_CONTEXT -ErrorAction SilentlyContinue }
+    else { $env:STUDIO_BACKEND_BUILD_CONTEXT = $previousContext }
+    Remove-StudioBackendContext $temporaryContext
     Pop-Location
     Write-Host ('Verification elapsed {0:N2}s' -f $overall.Elapsed.TotalSeconds)
 }
