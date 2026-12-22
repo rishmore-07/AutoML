@@ -86,12 +86,18 @@ def run_stage(payload: dict) -> dict:
     directory = Path(payload["directory"])
     started, cpu = perf_counter(), process_time()
     frame, y = load_data(Path(payload["dataset"]), directory, config)
+    load_seconds = perf_counter() - started
     split_file = directory / "split.json"
     stage = payload["stage"]
     if stage == "prepare":
+        split_started = perf_counter()
         splits = split_indices(y, config)
         split_file.write_text(json.dumps(splits, sort_keys=True), encoding="utf-8")
-        result = {"split": split_provenance(splits, y, config), "warnings": []}
+        result = {
+            "split": split_provenance(splits, y, config),
+            "warnings": [],
+            "split_seconds": perf_counter() - split_started,
+        }
         if config.task == "classification":
             counts = list(result["split"]["development_class_counts"]["train"].values())
             if max(counts) / min(counts) >= 4:
@@ -120,7 +126,9 @@ def run_stage(payload: dict) -> dict:
                     zip(labels.tolist(), counts.tolist(), strict=True)
                 )
             artifact = directory / "pipeline.joblib"
+            serialization_started = perf_counter()
             joblib.dump(pipeline, artifact, compress=3)
+            serialization_seconds = perf_counter() - serialization_started
             size = artifact.stat().st_size
             if not 0 < size <= ARTIFACT_BYTES:
                 raise ValueError("Fitted pipeline exceeds the private artifact size limit.")
@@ -140,6 +148,8 @@ def run_stage(payload: dict) -> dict:
             if not matches:
                 raise ValueError("Reloaded pipeline did not reproduce held-out predictions.")
             result.update(
+                serialization_seconds=serialization_seconds,
+                verification_seconds=perf_counter() - serialization_started - serialization_seconds,
                 artifact_bytes=size,
                 sha256=checksum,
                 reload_verified=True,
@@ -157,6 +167,7 @@ def run_stage(payload: dict) -> dict:
                 },
             )
     result.update(
+        dataset_load_seconds=load_seconds,
         stage_seconds=perf_counter() - started,
         cpu_seconds=process_time() - cpu,
         peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,

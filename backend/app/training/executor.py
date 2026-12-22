@@ -9,6 +9,7 @@ from time import monotonic
 
 from app.training.admission import WORKER_RSS_MB
 from app.training.contracts import LOWER_IS_BETTER, ExperimentConfig
+from app.training.resource_guard import inherited_guard
 from app.training.selection import choose_winner
 
 
@@ -18,10 +19,24 @@ class StageError(Exception):
         self.status = status
 
 
+async def read_output(child, payload: bytes) -> bytes:
+    child.stdin.write(payload)
+    await child.stdin.drain()
+    child.stdin.close()
+    output = bytearray()
+    while chunk := await child.stdout.read(65536):
+        output.extend(chunk)
+        if len(output) > 1_048_576:
+            raise StageError("failed", "Training output exceeded its bounded result size.")
+    await child.wait()
+    return bytes(output)
+
+
 async def supervised(payload: dict, seconds: float) -> dict:
     if seconds <= 0:
         raise StageError("timed_out", "Stage budget exhausted.")
-    deadline = monotonic() + seconds
+    started = monotonic()
+    deadline = started + seconds
     env = {
         "PATH": os.defpath,
         "LANG": "C.UTF-8",
@@ -35,14 +50,17 @@ async def supervised(payload: dict, seconds: float) -> dict:
     child = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
+        "app.training.child_bootstrap",
+        str(os.getpid()),
         "app.training.worker",
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
         env=env,
         start_new_session=True,
+        pass_fds=inherited_guard(),
     )
-    communicate = asyncio.create_task(child.communicate(json.dumps(payload).encode()))
+    communicate = asyncio.create_task(read_output(child, json.dumps(payload).encode()))
     scratch_peak = 0
     directory = Path(payload["directory"]) if "directory" in payload else None
 
@@ -68,13 +86,15 @@ async def supervised(payload: dict, seconds: float) -> dict:
                     ),
                     0,
                 )
-                if rss > WORKER_RSS_MB * 1024:
+                if rss > payload.get("rss_mb", WORKER_RSS_MB) * 1024:
                     raise StageError("failed", "Stage exceeded the worker memory limit.")
             except FileNotFoundError:
                 pass
             scratch_peak = max(scratch_peak, scratch_bytes())
+            if scratch_peak > payload.get("scratch_mb", 64) * 1024**2:
+                raise StageError("failed", "Stage exceeded its working-directory limit.")
             await asyncio.wait({communicate}, timeout=0.05)
-        output, _ = await communicate
+        output = await communicate
         if monotonic() > deadline:
             raise StageError("timed_out", "Stage exceeded its wall-clock budget.")
         if child.returncode:
@@ -82,18 +102,27 @@ async def supervised(payload: dict, seconds: float) -> dict:
         result = json.loads(output)
         if "error" in result:
             raise StageError("failed", result["error"])
-        if result["result"]["peak_rss_kib"] > WORKER_RSS_MB * 1024:
+        if result["result"]["peak_rss_kib"] > payload.get("rss_mb", WORKER_RSS_MB) * 1024:
             raise StageError("failed", "Stage exceeded the measured worker memory limit.")
         result["result"]["sampled_peak_work_bytes"] = max(scratch_peak, scratch_bytes())
+        result["result"]["subprocess_wall_seconds"] = monotonic() - started
+        result["result"]["startup_overhead_seconds"] = max(
+            0, monotonic() - started - result["result"]["stage_seconds"]
+        )
         return result["result"]
     except (ValueError, KeyError) as exc:
         raise StageError("failed", "Training subprocess returned an invalid result.") from exc
     finally:
         try:
-            os.killpg(child.pid, signal.SIGKILL)
+            if child.returncode is None:
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    await asyncio.wait_for(asyncio.shield(communicate), timeout=0.3)
+                except (TimeoutError, StageError, OSError):
+                    os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        await communicate
+        await asyncio.gather(communicate, return_exceptions=True)
         await child.wait()
 
 
@@ -104,22 +133,27 @@ async def execute(
     schema: dict[str, str],
     update: Callable[[str, list[dict]], Awaitable[None]],
     absolute_deadline: float | None = None,
+    rss_mb: int = WORKER_RSS_MB,
+    scratch_mb: int = 64,
 ) -> dict:
     # Import no numerical libraries in the serving process.
     started = monotonic()
     deadline = min(started + config.budget_seconds, absolute_deadline or float("inf"))
-    candidate_deadline = deadline - max(8, config.budget_seconds * 0.30)
+    candidate_deadline = deadline - max(8, (deadline - started) * 0.30)
     payload = {
         "config": config.model_dump(mode="json"),
         "dataset": str(dataset),
         "directory": str(directory),
         "schema": schema,
+        "rss_mb": rss_mb,
+        "scratch_mb": scratch_mb,
     }
     results = []
     preparation = None
     final = None
     winner = None
     error = None
+    failure_code = None
     try:
         await update("Preparing deterministic splits", results)
         preparation = await supervised(
@@ -183,9 +217,11 @@ async def execute(
             raise StageError("timed_out", "Final publication deadline exceeded.")
     except StageError as exc:
         error = str(exc)
+        failure_code = "TRAINING_TIMEOUT" if exc.status == "timed_out" else "TRAINING_FAILED"
         final = None
     except OSError:
         error = "Private training storage is unavailable."
+        failure_code = "STORAGE_UNAVAILABLE"
         final = None
     if error:
         attempted = {item["algorithm"] for item in results}
@@ -201,6 +237,7 @@ async def execute(
     return {
         "status": "completed" if final else "failed",
         "error": error,
+        "failure_code": failure_code,
         "preparation": preparation,
         "candidates": results,
         "winner": winner["algorithm"] if winner else None,

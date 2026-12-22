@@ -5,11 +5,13 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from shutil import rmtree
+from time import monotonic
 
 from fastapi import Request
 
 from app.core.config import Settings
 from app.core.exceptions import DomainError
+from app.training.resource_guard import inherited_guard, resource_guard
 
 
 def processing_limits(settings: Settings) -> dict:
@@ -37,7 +39,21 @@ async def processing_slot(request: Request):
             429, "PROCESSING_BUSY", "Dataset processing is busy. Retry shortly."
         ) from exc
     try:
-        yield
+        # A worker may briefly hold the volume for claiming or reconciliation.
+        # Give short coordination transactions time to release it, while rejecting active computation.
+        deadline = monotonic() + 0.5
+        while True:
+            with resource_guard(request.app.state.settings.storage_directory) as identity:
+                if identity is not None:
+                    yield
+                    return
+            if monotonic() >= deadline:
+                raise DomainError(
+                    429,
+                    "PROCESSING_BUSY",
+                    "Training or dataset processing is active. Retry shortly.",
+                )
+            await asyncio.sleep(0.05)
     finally:
         slot.release()
 
@@ -62,11 +78,15 @@ async def process(settings: Settings, directory: Path, operation: str, **paramet
     child = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
+        "app.training.child_bootstrap",
+        str(os.getpid()),
         "app.dataset_processing",
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
         env=env,
+        pass_fds=inherited_guard(),
+        start_new_session=True,
     )
     try:
         stdout, _ = await asyncio.wait_for(
@@ -74,7 +94,12 @@ async def process(settings: Settings, directory: Path, operation: str, **paramet
         )
     except (TimeoutError, asyncio.CancelledError) as exc:
         if child.returncode is None:
-            child.kill()
+            import signal
+
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         await child.wait()
         await asyncio.to_thread(rmtree, directory / "spill", ignore_errors=True)
         if isinstance(exc, asyncio.CancelledError):

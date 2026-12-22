@@ -77,6 +77,7 @@ class Dataset(Timestamps, Base):
     storage_key: Mapped[UUID] = mapped_column(Uuid, nullable=False, default=uuid4)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     checksum: Mapped[str | None] = mapped_column(String(64))
+    processed_checksum: Mapped[str | None] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     processed_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     reserved_bytes: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)

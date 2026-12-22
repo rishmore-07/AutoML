@@ -1,12 +1,8 @@
 import asyncio
-import hashlib
-from datetime import UTC, datetime, timedelta
-from time import monotonic
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 
 from app.api.v1.endpoints.workspace import (
     Actor,
@@ -19,12 +15,20 @@ from app.api.v1.endpoints.workspace import (
     storage,
 )
 from app.core.exceptions import DomainError
-from app.dataset_service import processing_slot
-from app.models.training import CandidateResult, Experiment, Job, ModelVersion
+from app.core.logging import logger
+from app.models.training import Experiment, Job, ModelVersion, TrainingAttempt
 from app.models.workspace import Project
-from app.training.admission import ARTIFACT_BYTES, assess
+from app.storage import file_checksum
+from app.training.admission import assess
 from app.training.contracts import ExperimentConfig
-from app.training.executor import execute
+from app.training.queue import (
+    ACTIVE,
+    NONTERMINAL,
+    cancel_job,
+    configuration_checksum,
+    database_now,
+    queue_lock,
+)
 
 router = APIRouter(tags=["training"])
 P = "/projects/{project_id}/experiments"
@@ -69,28 +73,6 @@ async def experiment_for(
     return experiment
 
 
-async def refresh_interrupted(session: Db, request: Request):
-    expired = (
-        await session.scalars(
-            select(Job)
-            .where(
-                Job.status == "running",
-                Job.deadline_at < datetime.now(UTC),
-            )
-            .with_for_update()
-        )
-    ).all()
-    for job in expired:
-        try:
-            await asyncio.to_thread(storage(request).delete, job.id)
-        except OSError:
-            pass
-        job.status = "interrupted"
-        job.stage = "Execution deadline expired; create a new experiment to retry."
-        job.logs = [*job.logs, job.stage]
-    await session.commit()
-
-
 def experiment_json(experiment, job=None, model=None):
     return {
         "id": experiment.id,
@@ -109,6 +91,17 @@ def experiment_json(experiment, job=None, model=None):
             "created_at": job.created_at,
             "updated_at": job.updated_at,
             "result": job.result,
+            "attempt_count": job.attempt_count,
+            "max_attempts": job.max_attempts,
+            "ready_at": job.ready_at,
+            "started_at": job.started_at,
+            "completed_at": job.completed_at,
+            "heartbeat_at": job.heartbeat_at,
+            "deadline_at": job.deadline_at,
+            "elapsed_seconds": job.elapsed_seconds,
+            "failure_code": job.failure_code,
+            "failure_message": job.failure_message,
+            "cancellation_requested_at": job.cancellation_requested_at,
         },
         "model": None
         if model is None
@@ -127,14 +120,33 @@ async def details(session, experiment):
 
 
 @router.post(P + "/admission")
-async def admission(project_id: UUID, body: ExperimentConfig, session: Db, user: Actor):
+async def admission(
+    project_id: UUID, body: ExperimentConfig, request: Request, session: Db, user: Actor
+):
     _, decision = await validate_dataset(session, user, project_id, body)
-    active = await session.scalar(
-        select(Job.id).where(Job.status == "running", Job.deadline_at > datetime.now(UTC)).limit(1)
-    )
+    active = await session.scalar(select(Job.id).where(Job.status.in_(ACTIVE)).limit(1))
     if active is not None:
         decision.warnings.append(
-            "The local training slot is occupied. Start after the current execution completes."
+            "Training is active; admitted experiments wait in the durable queue."
+        )
+        if decision.decision == "accepted":
+            decision.decision = "accepted_with_warnings"
+    settings = request.app.state.settings
+    decision.estimates["worker_memory_limit_bytes"] = settings.worker_rss_mb * 1024**2
+    if (
+        decision.decision.startswith("accepted")
+        and decision.estimates["estimated_peak_bytes"] > settings.worker_rss_mb * 1024**2
+    ):
+        decision.decision = "modification_recommended"
+        decision.reasons.append(
+            "The configured worker memory limit requires a smaller configuration."
+        )
+    count = await session.scalar(
+        select(func.count()).select_from(Job).where(Job.status.in_(NONTERMINAL))
+    )
+    if count >= settings.queue_capacity:
+        decision.warnings.append(
+            "The durable queue is currently full; submission may need to be retried."
         )
         if decision.decision == "accepted":
             decision.decision = "accepted_with_warnings"
@@ -186,7 +198,6 @@ async def create_experiment(project_id: UUID, body: ExperimentConfig, session: D
 @router.get(P)
 async def list_experiments(project_id: UUID, request: Request, session: Db, user: Actor):
     await project_for(session, user, project_id)
-    await refresh_interrupted(session, request)
     items = (
         await session.scalars(
             select(Experiment)
@@ -202,14 +213,12 @@ async def read_experiment(
     project_id: UUID, experiment_id: UUID, request: Request, session: Db, user: Actor
 ):
     experiment = await experiment_for(session, user, project_id, experiment_id)
-    await refresh_interrupted(session, request)
     return await details(session, experiment)
 
 
 @router.get("/projects/{project_id}/jobs/{job_id}")
 async def read_job(project_id: UUID, job_id: UUID, request: Request, session: Db, user: Actor):
     await project_for(session, user, project_id)
-    await refresh_interrupted(session, request)
     job = await session.scalar(
         select(Job).join(Experiment).where(Job.id == job_id, Experiment.project_id == project_id)
     )
@@ -226,135 +235,140 @@ async def read_models(project_id: UUID, experiment_id: UUID, session: Db, user: 
     return {"items": [model] if model else []}
 
 
-@router.post(E + "/start")
+@router.post(E + "/start", status_code=202)
 async def start_experiment(
-    project_id: UUID, experiment_id: UUID, request: Request, session: Db, user: Actor
+    project_id: UUID,
+    experiment_id: UUID,
+    request: Request,
+    session: Db,
+    user: Actor,
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key", min_length=1, max_length=128
+    ),
 ):
-    await experiment_for(session, user, project_id, experiment_id)
-    await refresh_interrupted(session, request)
-    async with processing_slot(request):
-        experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
-        existing = await session.scalar(select(Job).where(Job.experiment_id == experiment.id))
-        if existing is not None:
-            return await details(session, experiment)
-        config = ExperimentConfig.model_validate(experiment.config)
-        dataset, decision = await validate_dataset(session, user, project_id, config, lock=True)
-        if decision.decision not in {"accepted", "accepted_with_warnings"}:
-            raise DomainError(
-                422, "TRAINING_ADMISSION_DENIED", "The configuration is no longer admissible."
-            )
-        job = Job(
-            experiment_id=experiment.id,
-            status="running",
-            stage="Starting local execution",
-            logs=["Starting local execution"],
-            deadline_at=datetime.now(UTC) + timedelta(seconds=config.budget_seconds + 10),
+    await queue_lock(session)
+    experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
+    key = idempotency_key or str(experiment_id)
+    checksum = configuration_checksum(experiment.config)
+    previous = await session.scalar(
+        select(Job).where(Job.owner_id == user.id, Job.idempotency_key == key)
+    )
+    if previous and (
+        previous.experiment_id != experiment_id or previous.config_checksum != checksum
+    ):
+        raise DomainError(
+            409,
+            "IDEMPOTENCY_CONFLICT",
+            "The idempotency key belongs to a different experiment configuration.",
         )
-        session.add(job)
-        try:
-            await session.commit()
-        except IntegrityError as exc:
-            await session.rollback()
-            raise DomainError(
-                409,
-                "TRAINING_BUSY",
-                "Another local training is executing or this experiment has started.",
-            ) from exc
-        artifact_storage = storage(request)
-        job_id = job.id
-
-        async def update(stage, results):
-            job.stage = stage
-            job.logs = [*job.logs, stage]
-            job.result = {"candidates": list(results)}
-            await session.commit()
-
-        execution_started = monotonic()
-        deadline = execution_started + config.budget_seconds
-
-        async def perform():
-            directory = artifact_storage.create(job.id)
-            data_path = artifact_storage.directory(dataset.storage_key) / "data.parquet"
-            if data_path.stat().st_size != dataset.processed_bytes:
-                raise OSError("Dataset artifact size verification failed.")
-            result = await execute(
-                config,
-                data_path,
-                directory,
-                experiment.provenance["feature_schema"],
-                update,
-                absolute_deadline=deadline,
-            )
-            final = result["final"]
-            if final:
-                artifact = directory / "pipeline.joblib"
-                with artifact.open("rb") as stream:
-                    checksum = hashlib.file_digest(stream, "sha256").hexdigest()
-                if (
-                    checksum != final["sha256"]
-                    or artifact.stat().st_size != final["artifact_bytes"]
-                    or artifact.stat().st_size > ARTIFACT_BYTES
-                ):
-                    raise OSError("Artifact integrity verification failed.")
-                session.add(
-                    ModelVersion(
-                        job_id=job.id,
-                        storage_key=job.id,
-                        metadata_json={
-                            **final,
-                            "algorithm": result["winner"],
-                            "config": experiment.config,
-                            "provenance": experiment.provenance,
-                            "split": result["preparation"]["split"],
-                            "validation": next(
-                                r["evaluation"]
-                                for r in result["candidates"]
-                                if r["algorithm"] == result["winner"]
-                            ),
-                        },
-                    )
-                )
-            for candidate in result["candidates"]:
-                session.add(
-                    CandidateResult(
-                        job_id=job.id, algorithm=candidate["algorithm"], result=candidate
-                    )
-                )
-            result["duration_seconds"] = monotonic() - execution_started
-            job.status, job.result = result["status"], result
-            job.stage = "Completed" if final else result["error"] or "Failed"
-            job.logs = [*job.logs, job.stage]
-            if not final:
-                await asyncio.to_thread(artifact_storage.delete, job.id)
-            await session.commit()
-
-        try:
-            await asyncio.wait_for(perform(), timeout=config.budget_seconds)
-        except BaseException as exc:
-            await session.rollback()
-            # The transaction may have committed even if a connection dropped. Consult durable state.
-            stored = await session.get(Job, job_id)
-            if stored and stored.status == "running":
-                stored.status = (
-                    "interrupted" if isinstance(exc, asyncio.CancelledError) else "failed"
-                )
-                stored.stage = (
-                    "Execution budget expired during publication."
-                    if isinstance(exc, TimeoutError)
-                    else "Execution interrupted or private artifact publication failed."
-                )
-                stored.logs = [*stored.logs, stored.stage]
-                await asyncio.to_thread(artifact_storage.delete, stored.id)
-                await session.commit()
-            if isinstance(exc, asyncio.CancelledError):
-                raise
-            if isinstance(exc, (OSError, TimeoutError)):
-                await session.refresh(user)
-                return await details(
-                    session, await experiment_for(session, user, project_id, experiment_id)
-                )
-            raise
+    existing = await session.scalar(select(Job).where(Job.experiment_id == experiment_id))
+    if existing is not None:
         return await details(session, experiment)
+    settings = request.app.state.settings
+    config = ExperimentConfig.model_validate(experiment.config)
+    dataset, decision = await validate_dataset(session, user, project_id, config, lock=True)
+    if (
+        not decision.decision.startswith("accepted")
+        or decision.estimates["estimated_peak_bytes"] > settings.worker_rss_mb * 1024**2
+    ):
+        raise DomainError(
+            422, "TRAINING_ADMISSION_DENIED", "The configuration is no longer admissible."
+        )
+    global_count = await session.scalar(
+        select(func.count()).select_from(Job).where(Job.status.in_(NONTERMINAL))
+    )
+    owner_count = await session.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.status.in_(NONTERMINAL), Job.owner_id == user.id)
+    )
+    if global_count >= settings.queue_capacity or owner_count >= settings.user_queue_limit:
+        raise DomainError(
+            429, "QUEUE_FULL", "The queue capacity is reached. Retry when an execution finishes."
+        )
+    if dataset.processed_checksum is None:
+        # Legacy Phase 3 datasets gain a Parquet checksum once before their first durable submission.
+        try:
+            local = storage(request)
+            await asyncio.to_thread(
+                local.publish,
+                dataset.storage_key,
+                dataset.size_bytes,
+                dataset.checksum,
+                dataset.processed_bytes,
+            )
+            dataset.processed_checksum = await asyncio.to_thread(
+                file_checksum, local.directory(dataset.storage_key) / "data.parquet"
+            )
+        except OSError as exc:
+            raise DomainError(
+                422,
+                "DATASET_INTEGRITY",
+                "The existing dataset artifact failed integrity verification.",
+            ) from exc
+    now = await database_now(session)
+    job = Job(
+        experiment_id=experiment.id,
+        project_id=project_id,
+        owner_id=user.id,
+        status="queued",
+        stage="Waiting for a training worker",
+        logs=["Training job queued"],
+        ready_at=now,
+        effective_config=experiment.config,
+        config_checksum=checksum,
+        dataset_version=dataset.version,
+        dataset_checksum=dataset.checksum,
+        parquet_checksum=dataset.processed_checksum,
+        idempotency_key=key,
+        max_attempts=settings.worker_max_attempts,
+    )
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+    logger.info(
+        "training.queued",
+        extra={
+            "request_id": request.state.request_id,
+            "job_id": str(job.id),
+            "experiment_id": str(experiment.id),
+        },
+    )
+    return experiment_json(experiment, job)
+
+
+@router.post("/projects/{project_id}/jobs/{job_id}/cancel")
+async def cancel(project_id: UUID, job_id: UUID, session: Db, user: Actor):
+    await project_for(session, user, project_id)
+    job = await session.scalar(
+        select(Job)
+        .where(Job.id == job_id, Job.project_id == project_id, Job.owner_id == user.id)
+        .with_for_update()
+    )
+    if job is None:
+        raise not_found()
+    await cancel_job(session, job)
+    await session.commit()
+    experiment = await experiment_for(session, user, project_id, job.experiment_id)
+    return await details(session, experiment)
+
+
+@router.get("/projects/{project_id}/jobs")
+async def list_jobs(project_id: UUID, session: Db, user: Actor):
+    await project_for(session, user, project_id)
+    jobs = (
+        await session.scalars(
+            select(Job)
+            .where(Job.project_id == project_id, Job.owner_id == user.id)
+            .order_by(Job.created_at.desc())
+            .limit(50)
+        )
+    ).all()
+    items = []
+    for job in jobs:
+        experiment = await session.get(Experiment, job.experiment_id)
+        items.append(experiment_json(experiment, job)["job"] | {"experiment_id": experiment.id})
+    return {"items": items}
 
 
 @router.delete(E)
@@ -362,16 +376,27 @@ async def delete_experiment(
     project_id: UUID, experiment_id: UUID, request: Request, session: Db, user: Actor
 ):
     await experiment_for(session, user, project_id, experiment_id)
-    await refresh_interrupted(session, request)
     experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
     job = await session.scalar(
         select(Job).where(Job.experiment_id == experiment.id).with_for_update()
     )
     if job is not None:
-        if job.status == "running":
+        if job.status in NONTERMINAL:
             raise DomainError(409, "TRAINING_BUSY", "Wait for the execution to finish.")
         try:
-            await asyncio.to_thread(storage(request).delete, job.id)
+            keys = {job.id}
+            keys.update(
+                (
+                    await session.scalars(
+                        select(TrainingAttempt.id).where(TrainingAttempt.job_id == job.id)
+                    )
+                ).all()
+            )
+            model = await session.scalar(select(ModelVersion).where(ModelVersion.job_id == job.id))
+            if model:
+                keys.add(model.storage_key)
+            for key in keys:
+                await asyncio.to_thread(storage(request).delete, key)
         except OSError as exc:
             raise DomainError(
                 503, "CLEANUP_PENDING", "Private artifact cleanup is pending; retry deletion."

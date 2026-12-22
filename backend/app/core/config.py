@@ -115,6 +115,24 @@ class Settings(DatabaseSettings):
     profile_categories: int = Field(default=10, ge=1, le=20)
     profile_histogram_bins: int = Field(default=10, ge=2, le=20)
     profile_correlation_width: int = Field(default=10, ge=2, le=12)
+    queue_capacity: int = Field(default=20, ge=1, le=100)
+    user_queue_limit: int = Field(default=3, ge=1, le=20)
+    worker_id: str | None = Field(default=None, min_length=1, max_length=96)
+    worker_poll_seconds: float = Field(default=0.5, ge=0.1, le=5)
+    worker_heartbeat_seconds: float = Field(default=1, ge=0.2, le=5)
+    worker_lease_seconds: int = Field(default=10, ge=3, le=60)
+    worker_max_attempts: int = Field(default=2, ge=1, le=3)
+    worker_retry_seconds: int = Field(default=2, ge=1, le=30)
+    worker_rss_mb: int = Field(default=340, ge=128, le=340)
+    worker_scratch_mb: int = Field(default=64, ge=32, le=64)
+
+    @model_validator(mode="after")
+    def validate_queue_settings(self) -> Self:
+        if self.worker_lease_seconds < 3 * self.worker_heartbeat_seconds:
+            raise ValueError("Worker lease must be at least three heartbeat intervals.")
+        if self.user_queue_limit > self.queue_capacity:
+            raise ValueError("Per-user queue limit must not exceed global queue capacity.")
+        return self
 
     @field_validator("api_v1_prefix")
     @classmethod

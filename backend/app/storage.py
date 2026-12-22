@@ -5,6 +5,11 @@ from typing import Protocol
 from uuid import UUID
 
 
+def file_checksum(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 class ArtifactStorage(Protocol):
     """Private object namespace. A cloud adapter may materialize objects in bounded scratch."""
 
@@ -44,6 +49,5 @@ class LocalStorage:
         raw, parquet = directory / "raw.csv", directory / "data.parquet"
         if raw.stat().st_size != raw_bytes or parquet.stat().st_size != parquet_bytes:
             raise OSError("Artifact size changed before publication.")
-        with raw.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != raw_checksum:
-                raise OSError("Artifact checksum changed before publication.")
+        if file_checksum(raw) != raw_checksum:
+            raise OSError("Artifact checksum changed before publication.")

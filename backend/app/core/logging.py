@@ -20,7 +20,22 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "event": record.getMessage(),
         }
-        for key in ("request_id", "method", "path", "status", "duration_ms", "exception_type"):
+        for key in (
+            "request_id",
+            "method",
+            "path",
+            "status",
+            "duration_ms",
+            "exception_type",
+            "job_id",
+            "experiment_id",
+            "worker_id",
+            "attempt_id",
+            "stage",
+            "failure_code",
+            "peak_rss_kib",
+            "artifact_bytes",
+        ):
             if key in record.__dict__:
                 values[key] = record.__dict__[key]
         return json.dumps(values)

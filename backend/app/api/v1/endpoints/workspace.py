@@ -18,7 +18,7 @@ from app.core.exceptions import DomainError
 from app.database.session import get_session
 from app.dataset_processing import recommend_target, resource_estimate
 from app.dataset_service import process, processing_slot
-from app.models.training import Experiment
+from app.models.training import Experiment, Job
 from app.models.workspace import Dataset, DatasetProfile, Project, User
 from app.schemas.workspace import (
     DatasetPage,
@@ -31,7 +31,8 @@ from app.schemas.workspace import (
     TargetInput,
     UserResult,
 )
-from app.storage import LocalStorage
+from app.storage import LocalStorage, file_checksum
+from app.training.queue import NONTERMINAL
 
 router = APIRouter(tags=["workspace"])
 
@@ -358,6 +359,7 @@ async def failed_intake(
             stored.reserved_bytes = 0
             stored.size_bytes = stored.processed_bytes = 0
             stored.checksum = None
+            stored.processed_checksum = None
         await session.commit()
 
 
@@ -410,6 +412,9 @@ async def upload_dataset(
             )
             dataset.size_bytes, dataset.checksum = size, checksum
             dataset.processed_bytes = result["processed_bytes"]
+            dataset.processed_checksum = await asyncio.to_thread(
+                file_checksum, directory / "data.parquet"
+            )
             dataset.row_count, dataset.column_count = result["row_count"], result["column_count"]
             dataset.columns = result["columns"]
             dataset.intake_metrics = {
@@ -607,6 +612,15 @@ async def confirm_target(
     project_id: UUID, dataset_id: UUID, body: TargetInput, session: Db, user: Actor
 ):
     dataset = await dataset_for(session, user, project_id, dataset_id, lock=True)
+    if (body.column, body.task) != (dataset.target_column, dataset.task) and await session.scalar(
+        select(Job.id)
+        .join(Experiment)
+        .where(Experiment.dataset_id == dataset.id, Job.status.in_(NONTERMINAL))
+        .limit(1)
+    ):
+        raise DomainError(
+            409, "TRAINING_BUSY", "Cancel or finish queued training before changing the target."
+        )
     analysis = await target_analysis(session, dataset, body.column)
     if (
         not analysis["supported"]
