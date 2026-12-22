@@ -157,7 +157,7 @@ async def execute(
     try:
         await update("Preparing deterministic splits", results)
         preparation = await supervised(
-            {**payload, "stage": "prepare"}, min(12, candidate_deadline - monotonic())
+            {**payload, "stage": "prepare"}, min(20, candidate_deadline - monotonic())
         )
         algorithms = ["baseline", *config.algorithms]
         for index, algorithm in enumerate(algorithms):
