@@ -69,13 +69,32 @@ async def attempt_for(session: AsyncSession, job: Job) -> TrainingAttempt | None
 
 
 async def close_attempt(
-    session: AsyncSession, job: Job, now: datetime, status: str, observations=None
+    session: AsyncSession,
+    job: Job,
+    now: datetime,
+    status: str,
+    observations=None,
+    trial_failure=None,
 ):
     attempt = await attempt_for(session, job)
     if attempt:
         attempt.status = status
         attempt.finished_at = now
         attempt.observations = observations or {"stage": job.stage, "result": job.result}
+    if job.trial_history:
+        state = (
+            "cancelled"
+            if job.cancellation_requested_at
+            else "timed_out"
+            if job.deadline_at and job.deadline_at <= now
+            else trial_failure or "interrupted"
+        )
+        job.trial_history = [
+            {**item, "status": state, "reason": "Attempt ended before this trial completed."}
+            if item["status"] == "running"
+            else item
+            for item in job.trial_history
+        ]
 
 
 async def fail_or_retry(
@@ -88,7 +107,10 @@ async def fail_or_retry(
     *,
     retryable: bool,
 ):
-    await close_attempt(session, job, now, "cleanup_pending")
+    trial_state = (
+        "timed_out" if code == "TRAINING_TIMEOUT" else "interrupted" if retryable else "failed"
+    )
+    await close_attempt(session, job, now, "cleanup_pending", trial_failure=trial_state)
     if job.cancellation_requested_at or job.status == "cancel_requested":
         terminal(
             job, "cancelled", now, "USER_CANCELLED", "Training cancelled; computation stopped."
@@ -227,6 +249,40 @@ async def progress(session: AsyncSession, claim: Claim, stage: str, results: lis
     message(job, stage)
 
 
+async def record_trial(session: AsyncSession, claim: Claim, event: dict):
+    """Acknowledge trial reservation before fitting; every update is attempt-fenced."""
+    job, now = await fenced_job(session, claim)
+    history = list(job.trial_history)
+    number = event["number"]
+    if (
+        job.job_type != "training"
+        or job.effective_config.get("strategy") != "optimised"
+        or event["status"]
+        not in {"started", "running", "completed", "failed", "pruned", "timed_out"}
+    ):
+        raise AttemptAborted("TRAINING_FAILED")
+    if event["status"] == "started":
+        if number != len(history) + 1 or number > job.effective_config["trial_budget"]:
+            raise AttemptAborted("TRAINING_FAILED")
+        history.append(
+            {
+                **event,
+                "status": "running",
+                "attempt_id": str(claim.attempt_id),
+            }
+        )
+    else:
+        if not history or history[-1]["number"] != number or history[-1]["status"] != "running":
+            raise AttemptAborted("TRAINING_FAILED")
+        if history[-1]["attempt_id"] != str(claim.attempt_id):
+            raise AttemptAborted("LEASE_LOST")
+        history[-1] = {**history[-1], **event}
+    job.trial_history = history
+    job.status = "running"
+    job.elapsed_seconds = max(0, int((now - job.started_at).total_seconds()))
+    message(job, f"Trial {number}: {event['status']}")
+
+
 async def publish(session: AsyncSession, claim: Claim, result: dict, provenance: dict):
     job, now = await fenced_job(session, claim)
     final = result["final"]
@@ -248,6 +304,7 @@ async def publish(session: AsyncSession, claim: Claim, result: dict, provenance:
                 "config": job.effective_config,
                 "provenance": provenance,
                 "split": result["preparation"]["split"],
+                "optimisation": result.get("optimisation"),
                 "validation": next(
                     r["evaluation"]
                     for r in result["candidates"]
@@ -259,6 +316,17 @@ async def publish(session: AsyncSession, claim: Claim, result: dict, provenance:
     job.result = result
     await close_attempt(session, job, now, "published", result)
     terminal(job, "completed", now, detail=None)
+
+
+async def publish_explanation(session: AsyncSession, claim: Claim, result: dict):
+    job, now = await fenced_job(session, claim)
+    if job.job_type != "explanation" or not 0 < result["artifact_bytes"] <= 1_000_000:
+        raise ValueError("Invalid explanation publication.")
+    if job.deadline_at <= now:
+        raise AttemptAborted("TRAINING_TIMEOUT")
+    job.result = result
+    await close_attempt(session, job, now, "published", result)
+    terminal(job, "completed", now)
 
 
 async def cancel_job(session: AsyncSession, job: Job):

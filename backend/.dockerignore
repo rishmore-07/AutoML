@@ -3,6 +3,7 @@
 !.dockerignore
 !requirements.txt
 !requirements-dev.txt
+!requirements-build.txt
 !pyproject.toml
 !alembic.ini
 !alembic/

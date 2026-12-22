@@ -19,8 +19,8 @@ from app.models.training import CandidateResult, Experiment, Job, ModelVersion, 
 from app.models.workspace import Dataset, DatasetProfile, Project
 from app.storage import LocalStorage, file_checksum
 from app.training.admission import ARTIFACT_BYTES, assess
-from app.training.contracts import ExperimentConfig
-from app.training.executor import execute
+from app.training.contracts import ExperimentConfig, ExplanationConfig
+from app.training.executor import StageError, execute, supervised
 from app.training.queue import (
     ACTIVE,
     WAITING,
@@ -33,6 +33,8 @@ from app.training.queue import (
     heartbeat,
     progress,
     publish,
+    publish_explanation,
+    record_trial,
 )
 from app.training.resource_guard import resource_guard
 
@@ -94,7 +96,10 @@ async def verify_inputs(factory, claim: Claim, settings: Settings, storage: Loca
         profile = await session.scalar(
             select(DatasetProfile).where(DatasetProfile.dataset_id == dataset.id)
         )
-        config = ExperimentConfig.model_validate(job.effective_config)
+        is_explanation = job.job_type == "explanation"
+        config = ExperimentConfig.model_validate(
+            experiment.config if is_explanation else job.effective_config
+        )
         if (
             project.owner_id != job.owner_id
             or project.status != "active"
@@ -108,7 +113,7 @@ async def verify_inputs(factory, claim: Claim, settings: Settings, storage: Loca
             or dataset.processed_checksum != job.parquet_checksum
             or (dataset.target_column, dataset.task) != (config.target, config.task)
             or configuration_checksum(job.effective_config) != job.config_checksum
-            or experiment.config != job.effective_config
+            or (not is_explanation and experiment.config != job.effective_config)
             or experiment.provenance["dataset_checksum"] != job.dataset_checksum
         ):
             raise AttemptAborted("INVALID_DATASET")
@@ -143,6 +148,75 @@ async def verify_inputs(factory, claim: Claim, settings: Settings, storage: Loca
     return config, path, provenance
 
 
+async def perform_explanation(
+    factory, claim, settings, storage, deadline, config, path, provenance
+):
+    async with factory.begin() as session:
+        job, _ = await fenced_job(session, claim)
+        explanation = ExplanationConfig.model_validate(job.effective_config)
+        model = await session.scalar(
+            select(ModelVersion)
+            .join(Job)
+            .where(
+                ModelVersion.id == explanation.model_id,
+                Job.experiment_id == job.experiment_id,
+                Job.owner_id == job.owner_id,
+                Job.job_type == "training",
+                Job.status == "completed",
+            )
+        )
+        if (
+            model is None
+            or ExperimentConfig.model_validate(model.metadata_json["config"]) != config
+        ):
+            raise AttemptAborted("ARTIFACT_INTEGRITY")
+        metadata = model.metadata_json
+        if metadata["provenance"]["dataset_checksum"] != job.dataset_checksum:
+            raise AttemptAborted("DATASET_INTEGRITY")
+        source = storage.directory(model.storage_key)
+        await progress(session, claim, "Computing bounded held-out explanations", [])
+    directory = storage.create(claim.attempt_id)
+    try:
+        result = await supervised(
+            {
+                "stage": "explain",
+                "config": config.model_dump(mode="json"),
+                "dataset": str(path),
+                "directory": str(directory),
+                "schema": provenance["feature_schema"],
+                "explanation": explanation.model_dump(mode="json"),
+                "model_directory": str(source),
+                "model_bytes": metadata["artifact_bytes"],
+                "model_sha256": metadata["sha256"],
+                "split_sha256": metadata["split"]["sha256"],
+                "rss_mb": settings.worker_rss_mb,
+                "scratch_mb": settings.worker_scratch_mb,
+            },
+            deadline - monotonic() - 2,
+        )
+    except StageError as exc:
+        async with factory.begin() as session:
+            job, now = await fenced_job(session, claim)
+            await fail_or_retry(
+                session,
+                job,
+                now,
+                settings,
+                "TRAINING_TIMEOUT" if exc.status == "timed_out" else "EXPLANATION_FAILED",
+                str(exc),
+                retryable=False,
+            )
+        return
+    artifact = directory / "explanation.json"
+    if (
+        artifact.stat().st_size != result["artifact_bytes"]
+        or file_checksum(artifact) != result["sha256"]
+    ):
+        raise AttemptAborted("ARTIFACT_INTEGRITY")
+    async with factory.begin() as session:
+        await publish_explanation(session, claim, result)
+
+
 async def perform(
     factory, claim: Claim, settings: Settings, storage: LocalStorage, deadline: float
 ):
@@ -155,7 +229,23 @@ async def perform(
     config, path, provenance = await verify_inputs(factory, claim, settings, storage)
     if shutil.disk_usage(storage.root).free < settings.worker_scratch_mb * 1024**2:
         raise AttemptAborted("STORAGE_UNAVAILABLE")
+    async with factory.begin() as session:
+        job, _ = await fenced_job(session, claim)
+        job_type = job.job_type
+    if job_type == "explanation":
+        await perform_explanation(
+            factory, claim, settings, storage, deadline, config, path, provenance
+        )
+        return
     directory = storage.create(claim.attempt_id)
+
+    async def on_event(event):
+        async with factory.begin() as session:
+            await record_trial(session, claim, event)
+
+    async with factory.begin() as session:
+        job, _ = await fenced_job(session, claim)
+        trial_history = list(job.trial_history)
     result = await execute(
         config,
         path,
@@ -165,6 +255,8 @@ async def perform(
         absolute_deadline=deadline,
         rss_mb=settings.worker_rss_mb,
         scratch_mb=settings.worker_scratch_mb,
+        on_event=on_event,
+        trial_history=trial_history,
     )
     if result["status"] != "completed":
         async with factory.begin() as session:

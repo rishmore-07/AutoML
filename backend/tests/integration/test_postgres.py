@@ -23,7 +23,7 @@ from app.main import create_app
 from app.repositories.system import SystemMetadataRepository
 
 pytestmark = [pytest.mark.postgres, pytest.mark.anyio]
-REVISION = "0004_durable_training"
+REVISION = "0005_advanced_automl"
 
 
 @pytest.fixture
@@ -291,6 +291,211 @@ async def test_persistent_training_workflow(
             persisted["job"]["result"]["final"]["evaluation"]["metrics"]
             == result["job"]["result"]["final"]["evaluation"]["metrics"]
         )
+        assert (await client.delete(detail, headers=alice)).status_code == 200
+        assert (await client.delete(base, headers=alice)).status_code == 200
+        assert not list(tmp_path.iterdir())
+
+
+async def test_optimisation_and_explanation_durable_queue(
+    workspace_settings, make_client, tmp_path, monkeypatch
+):
+    from app.training.queue import AttemptAborted, claim_next, record_trial
+    from app.training.resource_guard import resource_guard
+    from app.training.service import run_once
+
+    settings = workspace_settings.model_copy(update={"worker_retry_seconds": 1})
+    app = create_app(settings)
+    alice, bob = identity_headers(settings), identity_headers(settings, "bob")
+    async with make_client(app) as client:
+        project = (
+            await client.post("/api/v1/projects", headers=alice, json={"name": "Phase 5 fixture"})
+        ).json()["id"]
+        base = f"/api/v1/projects/{project}"
+        rows = "value,category,target\n" + "\n".join(
+            f"{i % 15},g-{i % 3},{2 * (i % 15) + 5}" for i in range(150)
+        )
+        uploaded = await client.post(
+            base + "/datasets/upload?filename=advanced.csv", headers=alice, content=rows
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        dataset_id = uploaded.json()["id"]
+        dataset = base + "/datasets/" + dataset_id
+        assert (await client.post(dataset + "/profile", headers=alice)).status_code == 200
+        assert (
+            await client.patch(
+                dataset + "/target", headers=alice, json={"column": "target", "task": "regression"}
+            )
+        ).status_code == 200
+        configuration = {
+            "name": "Bounded optimisation",
+            "dataset_id": dataset_id,
+            "dataset_version": 1,
+            "target": "target",
+            "task": "regression",
+            "metric": "rmse",
+            "features": ["value", "category"],
+            "algorithms": ["ridge", "regression_tree"],
+            "strategy": "optimised",
+            "trial_budget": 3,
+            "cv_folds": 3,
+        }
+        draft = await client.post(base + "/experiments", headers=alice, json=configuration)
+        assert draft.status_code == 201, draft.text
+        detail = base + "/experiments/" + draft.json()["id"]
+        submitted = await client.post(detail + "/start", headers=alice)
+        assert submitted.status_code == 202
+        factory = app.state.session_factory
+        # Simulate a reserved trial and expired worker. The next attempt must charge this slot.
+        with resource_guard(settings.storage_directory) as guard:
+            async with factory.begin() as db:
+                old = await claim_next(db, settings, "old-worker", guard)
+            async with factory.begin() as db:
+                await record_trial(
+                    db,
+                    old,
+                    {
+                        "number": 1,
+                        "status": "started",
+                        "algorithm": "ridge",
+                        "parameters": {"alpha": 1.0},
+                        "folds": [],
+                    },
+                )
+                await db.execute(
+                    text(
+                        "UPDATE studio.jobs SET lease_expires_at=now()-interval '1 second' WHERE id=:id"
+                    ),
+                    {"id": old.job_id},
+                )
+        with pytest.raises(AttemptAborted):
+            async with factory.begin() as db:
+                await record_trial(db, old, {"number": 1, "status": "completed"})
+        stop = asyncio.Event()
+        assert not await run_once(factory, settings, "new-worker", stop)
+        await asyncio.sleep(1.1)
+        assert await run_once(factory, settings, "new-worker", stop)
+        completed = (await client.get(detail, headers=alice)).json()
+        assert completed["job"]["status"] == "completed", completed
+        history = completed["job"]["trial_history"]
+        assert len(history) == 3 and history[0]["status"] == "interrupted"
+        assert all(item["status"] == "completed" for item in history[1:])
+        assert completed["model"]["reload_verified"]
+        assert (await client.get(detail + "/trials", headers=bob)).status_code == 404
+        assert (await client.get(detail + "/trials/2", headers=alice)).json()[
+            "status"
+        ] == "completed"
+        model_id = completed["model"]["id"]
+        explanation = {"model_id": model_id, "method": "permutation"}
+        assert (
+            await client.post(detail + "/explanations", headers=bob, json=explanation)
+        ).status_code == 404
+        queued = await client.post(detail + "/explanations", headers=alice, json=explanation)
+        assert queued.status_code == 202, queued.text
+        explanation_id = queued.json()["id"]
+        repeated = await client.post(detail + "/explanations", headers=alice, json=explanation)
+        assert repeated.json()["id"] == explanation_id
+        assert await run_once(factory, settings, "explanation-worker", stop)
+        result_path = detail + f"/explanations/{explanation_id}/result"
+        verified = await client.get(result_path, headers=alice)
+        assert verified.status_code == 200, verified.text
+        assert len(verified.json()["global"]) == 2
+        assert (await client.get(result_path, headers=bob)).status_code == 404
+        assert (await client.get(base + f"/jobs/{explanation_id}", headers=alice)).json()[
+            "job_type"
+        ] == "explanation"
+        assert (await client.get(detail, headers=alice)).json()["model"]["id"] == model_id
+        # Real active optimisation cancellation. Acknowledged reservations precede fitting.
+        cancellation = await client.post(
+            base + "/experiments",
+            headers=alice,
+            json=configuration | {"name": "Cancel active trial"},
+        )
+        cancel_detail = base + "/experiments/" + cancellation.json()["id"]
+        cancel_job_id = (await client.post(cancel_detail + "/start", headers=alice)).json()["job"][
+            "id"
+        ]
+        running = asyncio.create_task(run_once(factory, settings, "cancel-worker", stop))
+        try:
+            for _ in range(300):
+                observable = (await client.get(cancel_detail, headers=alice)).json()["job"]
+                if (
+                    observable["trial_history"]
+                    and observable["trial_history"][-1]["status"] == "running"
+                ):
+                    break
+                await asyncio.sleep(0.025)
+            assert observable["trial_history"][-1]["status"] == "running"
+            assert (
+                await client.post(base + f"/jobs/{cancel_job_id}/cancel", headers=alice)
+            ).json()["job"]["status"] == "cancel_requested"
+        finally:
+            assert await running
+        cancelled = (await client.get(cancel_detail, headers=alice)).json()
+        assert cancelled["job"]["status"] == "cancelled"
+        assert cancelled["model"] is None
+        assert cancelled["job"]["trial_history"][-1]["status"] == "cancelled"
+        assert (await client.delete(cancel_detail, headers=alice)).status_code == 200
+        # Exercise cancellation during an actual explanation subprocess.
+        cancellation = await client.post(
+            detail + "/explanations", headers=alice, json=explanation | {"sample_size": 20}
+        )
+        cancellation_id = cancellation.json()["id"]
+        active_path = base + f"/jobs/{cancellation_id}"
+        explanation_settings = settings.model_copy(update={"worker_heartbeat_seconds": 0.3})
+        running = asyncio.create_task(
+            run_once(factory, explanation_settings, "explanation-cancel", stop)
+        )
+        try:
+            for _ in range(200):
+                observable = (await client.get(active_path, headers=alice)).json()
+                if observable["stage"] == "Computing bounded held-out explanations":
+                    break
+                await asyncio.sleep(0.025)
+            assert observable["stage"] == "Computing bounded held-out explanations"
+            assert (await client.post(active_path + "/cancel", headers=alice)).json()[
+                "status"
+            ] == "cancel_requested"
+        finally:
+            assert await running
+        assert (await client.get(active_path, headers=alice)).json()["status"] == "cancelled"
+        assert (
+            await client.get(detail + f"/explanations/{cancellation_id}/result", headers=alice)
+        ).status_code == 404
+
+        # Force a failure after the real explanation file and database publication are staged.
+        from app.training import service
+
+        original = service.publish_explanation
+        failed_job = await client.post(
+            detail + "/explanations", headers=alice, json=explanation | {"sample_size": 24}
+        )
+        failed_id = failed_job.json()["id"]
+        failed_path = base + f"/jobs/{failed_id}"
+
+        async def interrupted(session, claim, result):
+            await original(session, claim, result)
+            await session.flush()
+            raise OSError("Simulated failure before explanation publication commit.")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "publish_explanation", interrupted)
+            assert await run_once(factory, settings, "explanation-publication", stop)
+            assert (await client.get(failed_path, headers=alice)).json()["status"] == "retry_wait"
+            assert (
+                await client.get(detail + f"/explanations/{failed_id}/result", headers=alice)
+            ).status_code == 404
+            await asyncio.sleep(1.1)
+            assert await run_once(factory, settings, "explanation-publication", stop)
+        assert (await client.get(failed_path, headers=alice)).json()["status"] == "failed"
+        assert (
+            await client.get(detail + f"/explanations/{failed_id}/result", headers=alice)
+        ).status_code == 404
+        assert len(list(tmp_path.rglob("explanation.json"))) == 1
+        # Tampering with the explanation does not invalidate the trained model.
+        artifact = next(tmp_path.rglob("explanation.json"))
+        artifact.write_bytes(b"tampered")
+        assert (await client.get(result_path, headers=alice)).status_code == 503
+        assert (await client.get(detail, headers=alice)).json()["model"]["id"] == model_id
         assert (await client.delete(detail, headers=alice)).status_code == 200
         assert (await client.delete(base, headers=alice)).status_code == 200
         assert not list(tmp_path.iterdir())

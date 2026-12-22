@@ -36,7 +36,13 @@ class Experiment(Timestamps, Base):
 class Job(Timestamps, Base):
     __tablename__ = "jobs"
     __table_args__ = (
-        UniqueConstraint("experiment_id", name="jobs_experiment_unique"),
+        Index(
+            "jobs_experiment_training_unique",
+            "experiment_id",
+            unique=True,
+            postgresql_where=text("job_type = 'training'"),
+        ),
+        CheckConstraint("job_type IN ('training','explanation')", name="jobs_type_valid"),
         UniqueConstraint("owner_id", "idempotency_key", name="jobs_owner_idempotency_unique"),
         CheckConstraint("slot = 1", name="jobs_local_slot_valid"),
         CheckConstraint(
@@ -91,6 +97,9 @@ class Job(Timestamps, Base):
     stage: Mapped[str] = mapped_column(String(160))
     logs: Mapped[list] = mapped_column(JSONB)
     result: Mapped[dict | None] = mapped_column(JSONB)
+    trial_history: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
 
 
 class TrainingAttempt(Timestamps, Base):

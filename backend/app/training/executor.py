@@ -32,7 +32,7 @@ async def read_output(child, payload: bytes) -> bytes:
     return bytes(output)
 
 
-async def supervised(payload: dict, seconds: float) -> dict:
+async def supervised(payload: dict, seconds: float, on_event=None) -> dict:
     if seconds <= 0:
         raise StageError("timed_out", "Stage budget exhausted.")
     started = monotonic()
@@ -63,6 +63,7 @@ async def supervised(payload: dict, seconds: float) -> dict:
     communicate = asyncio.create_task(read_output(child, json.dumps(payload).encode()))
     scratch_peak = 0
     directory = Path(payload["directory"]) if "directory" in payload else None
+    sequence = 0
 
     def scratch_bytes():
         if directory is None:
@@ -93,6 +94,20 @@ async def supervised(payload: dict, seconds: float) -> dict:
             scratch_peak = max(scratch_peak, scratch_bytes())
             if scratch_peak > payload.get("scratch_mb", 64) * 1024**2:
                 raise StageError("failed", "Stage exceeded its working-directory limit.")
+            if on_event is not None:
+                event_path = directory / "progress.json"
+                if event_path.exists():
+                    if event_path.stat().st_size > 65536:
+                        raise StageError("failed", "Trial observation exceeded its size limit.")
+                    observation = json.loads(event_path.read_text(encoding="utf-8"))
+                    if observation["sequence"] == sequence + 1:
+                        await on_event(observation["event"])
+                        sequence += 1
+                        ack = directory / "ack.tmp"
+                        ack.write_text(str(sequence), encoding="utf-8")
+                        ack.replace(directory / "progress.ack")
+                    elif observation["sequence"] != sequence:
+                        raise StageError("failed", "Invalid trial observation sequence.")
             await asyncio.wait({communicate}, timeout=0.05)
         output = await communicate
         if monotonic() > deadline:
@@ -135,6 +150,8 @@ async def execute(
     absolute_deadline: float | None = None,
     rss_mb: int = WORKER_RSS_MB,
     scratch_mb: int = 64,
+    on_event=None,
+    trial_history=None,
 ) -> dict:
     # Import no numerical libraries in the serving process.
     started = monotonic()
@@ -154,6 +171,64 @@ async def execute(
     winner = None
     error = None
     failure_code = None
+    optimisation = None
+    if config.strategy == "optimised":
+        if on_event is None:
+            raise ValueError(
+                "Optimised execution requires a trial reservation and observation callback."
+            )
+        try:
+            await update("Cross-validating baseline and bounded optimisation trials", [])
+            search = await supervised(
+                {
+                    **payload,
+                    "stage": "optimise",
+                    "trial_history": trial_history or [],
+                    "search_deadline": candidate_deadline - 2,
+                },
+                candidate_deadline - monotonic(),
+                on_event,
+            )
+            results = search["candidates"]
+            preparation = {"split": search["split"], "warnings": search["warnings"]}
+            optimisation = search["optimisation"]
+            winner = choose_winner(results, config.metric)
+            if winner is None:
+                raise StageError("failed", "No eligible optimisation trial completed.")
+            optimisation.update(
+                selected_trial=winner["trial_number"],
+                reserved_finalisation_seconds=max(0, deadline - candidate_deadline),
+                search_peak_rss_kib=search["peak_rss_kib"],
+                search_cpu_seconds=search["cpu_seconds"],
+                search_peak_work_bytes=search["sampled_peak_work_bytes"],
+            )
+            await update(f"Refitting {winner['algorithm']} on all development rows", results)
+            final = await supervised(
+                {
+                    **payload,
+                    "stage": "final",
+                    "algorithm": winner["algorithm"],
+                    "parameters": winner["hyperparameters"],
+                },
+                deadline - monotonic() - 2,
+            )
+        except StageError as exc:
+            error = str(exc)
+            failure_code = "TRAINING_TIMEOUT" if exc.status == "timed_out" else "TRAINING_FAILED"
+        except OSError:
+            error, failure_code = "Private training storage is unavailable.", "STORAGE_UNAVAILABLE"
+        return {
+            "status": "completed" if final else "failed",
+            "error": error,
+            "failure_code": failure_code,
+            "preparation": preparation,
+            "candidates": results,
+            "winner": winner["algorithm"] if winner else None,
+            "final": final,
+            "optimisation": optimisation,
+            "selection": f"Best mean cross-validation {config.metric}; final test is excluded from selection.",
+            "duration_seconds": monotonic() - started,
+        }
     try:
         await update("Preparing deterministic splits", results)
         preparation = await supervised(

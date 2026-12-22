@@ -64,6 +64,10 @@ class ExperimentConfig(BaseModel):
     max_categories: int = Field(default=16, ge=2, le=32)
     sparse: bool = True
     class_weight: Literal["none", "balanced"] = "none"
+    strategy: Literal["quick", "optimised"] = "quick"
+    sampler: Literal["random", "tpe"] = "random"
+    trial_budget: int = Field(default=5, ge=1, le=5, strict=True)
+    cv_folds: int = Field(default=3, ge=2, le=3, strict=True)
 
     @model_validator(mode="after")
     def consistency(self) -> Self:
@@ -92,3 +96,13 @@ class Admission(BaseModel):
     warnings: list[str]
     reasons: list[str]
     estimates: dict[str, int]
+
+
+class ExplanationConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_id: UUID
+    method: Literal["permutation", "shap"] = "permutation"
+    sample_size: int = Field(default=32, ge=10, le=64, strict=True)
+    background_size: int = Field(default=24, ge=10, le=32, strict=True)
+    budget_seconds: int = Field(default=60, ge=20, le=120, strict=True)
+    seed: int = Field(default=42, ge=0, le=2**32 - 1)

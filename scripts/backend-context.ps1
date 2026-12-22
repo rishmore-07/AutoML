@@ -5,7 +5,7 @@ function New-StudioBackendContext([string]$Repository) {
     $target = Join-Path ([IO.Path]::GetTempPath()) ("studio-backend-" + [Guid]::NewGuid().ToString('N'))
     [IO.Directory]::CreateDirectory($target) | Out-Null
     try {
-        foreach ($name in 'Dockerfile','.dockerignore','requirements.txt','requirements-dev.txt','pyproject.toml','alembic.ini') {
+        foreach ($name in 'Dockerfile','.dockerignore','requirements.txt','requirements-dev.txt','requirements-build.txt','pyproject.toml','alembic.ini') {
             [IO.File]::WriteAllBytes((Join-Path $target $name), [IO.File]::ReadAllBytes((Join-Path $source $name)))
         }
         foreach ($package in 'app','tests','alembic') {

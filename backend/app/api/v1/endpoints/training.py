@@ -20,7 +20,7 @@ from app.models.training import Experiment, Job, ModelVersion, TrainingAttempt
 from app.models.workspace import Project
 from app.storage import file_checksum
 from app.training.admission import assess
-from app.training.contracts import ExperimentConfig
+from app.training.contracts import ExperimentConfig, ExplanationConfig
 from app.training.queue import (
     ACTIVE,
     NONTERMINAL,
@@ -85,6 +85,8 @@ def experiment_json(experiment, job=None, model=None):
         if job is None
         else {
             "id": job.id,
+            "job_type": job.job_type,
+            "trial_history": job.trial_history,
             "status": job.status,
             "stage": job.stage,
             "logs": job.logs,
@@ -110,7 +112,9 @@ def experiment_json(experiment, job=None, model=None):
 
 
 async def details(session, experiment):
-    job = await session.scalar(select(Job).where(Job.experiment_id == experiment.id))
+    job = await session.scalar(
+        select(Job).where(Job.experiment_id == experiment.id, Job.job_type == "training")
+    )
     model = (
         await session.scalar(select(ModelVersion).where(ModelVersion.job_id == job.id))
         if job
@@ -225,7 +229,7 @@ async def read_job(project_id: UUID, job_id: UUID, request: Request, session: Db
     if job is None:
         raise not_found()
     experiment = await experiment_for(session, user, project_id, job.experiment_id)
-    return (await details(session, experiment))["job"]
+    return experiment_json(experiment, job)["job"]
 
 
 @router.get(E + "/models")
@@ -233,6 +237,33 @@ async def read_models(project_id: UUID, experiment_id: UUID, session: Db, user: 
     experiment = await experiment_for(session, user, project_id, experiment_id)
     model = (await details(session, experiment))["model"]
     return {"items": [model] if model else []}
+
+
+@router.get(E + "/trials")
+async def read_trials(project_id: UUID, experiment_id: UUID, session: Db, user: Actor):
+    experiment = await experiment_for(session, user, project_id, experiment_id)
+    job = await session.scalar(
+        select(Job).where(
+            Job.experiment_id == experiment.id,
+            Job.job_type == "training",
+        )
+    )
+    history = list(job.trial_history) if job else []
+    return {
+        "items": history,
+        "trial_budget": experiment.config.get("trial_budget", 5)
+        if experiment.config.get("strategy") == "optimised"
+        else 0,
+    }
+
+
+@router.get(E + "/trials/{number}")
+async def read_trial(project_id: UUID, experiment_id: UUID, number: int, session: Db, user: Actor):
+    history = await read_trials(project_id, experiment_id, session, user)
+    for item in history["items"]:
+        if item["number"] == number:
+            return item
+    raise not_found()
 
 
 @router.post(E + "/start", status_code=202)
@@ -261,7 +292,9 @@ async def start_experiment(
             "IDEMPOTENCY_CONFLICT",
             "The idempotency key belongs to a different experiment configuration.",
         )
-    existing = await session.scalar(select(Job).where(Job.experiment_id == experiment_id))
+    existing = await session.scalar(
+        select(Job).where(Job.experiment_id == experiment_id, Job.job_type == "training")
+    )
     if existing is not None:
         if idempotency_key is not None:
             if existing.idempotency_key not in (None, key):
@@ -361,7 +394,176 @@ async def cancel(project_id: UUID, job_id: UUID, session: Db, user: Actor):
     await cancel_job(session, job)
     await session.commit()
     experiment = await experiment_for(session, user, project_id, job.experiment_id)
+    if job.job_type == "explanation":
+        return experiment_json(experiment, job)["job"]
     return await details(session, experiment)
+
+
+@router.get(E + "/explanations")
+async def list_explanations(project_id: UUID, experiment_id: UUID, session: Db, user: Actor):
+    experiment = await experiment_for(session, user, project_id, experiment_id)
+    jobs = (
+        await session.scalars(
+            select(Job)
+            .where(
+                Job.experiment_id == experiment.id,
+                Job.job_type == "explanation",
+            )
+            .order_by(Job.created_at.desc())
+        )
+    ).all()
+    return {
+        "items": [
+            {**experiment_json(experiment, job)["job"], "config": job.effective_config}
+            for job in jobs
+        ]
+    }
+
+
+@router.post(E + "/explanations", status_code=202)
+async def request_explanation(
+    project_id: UUID,
+    experiment_id: UUID,
+    body: ExplanationConfig,
+    request: Request,
+    session: Db,
+    user: Actor,
+):
+    await queue_lock(session)
+    experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
+    model = await session.scalar(
+        select(ModelVersion)
+        .join(Job)
+        .where(
+            ModelVersion.id == body.model_id,
+            Job.experiment_id == experiment.id,
+            Job.owner_id == user.id,
+            Job.status == "completed",
+            Job.job_type == "training",
+        )
+    )
+    if model is None:
+        raise not_found()
+    if body.method == "shap" and model.metadata_json["algorithm"].startswith("sgd"):
+        raise DomainError(
+            422,
+            "EXPLANATION_UNSUPPORTED",
+            "SHAP is unavailable for SGD models. Select permutation importance.",
+        )
+    labels = model.metadata_json.get("evaluation", {}).get("charts", {}).get("labels", [])
+    if body.method == "shap" and len(labels) > 2:
+        raise DomainError(
+            422,
+            "EXPLANATION_UNSUPPORTED",
+            "SHAP currently supports binary classification and regression. Select permutation importance.",
+        )
+    if len(labels) > body.sample_size:
+        raise DomainError(
+            422, "EXPLANATION_SAMPLE", "Increase the sample size to cover the model classes."
+        )
+    schema = experiment.provenance["feature_schema"]
+    training = ExperimentConfig.model_validate(experiment.config)
+    width = sum(
+        1 if schema[name] == "numerical" else training.max_categories for name in training.features
+    )
+    if body.method == "shap" and width * (body.sample_size + body.background_size) > 100_000:
+        raise DomainError(
+            422,
+            "EXPLANATION_ADMISSION",
+            "Reduce the sample or background size for the transformed feature bound.",
+        )
+    configuration = body.model_dump(mode="json")
+    checksum = configuration_checksum(configuration)
+    previous = (
+        await session.scalars(
+            select(Job)
+            .where(
+                Job.experiment_id == experiment.id,
+                Job.job_type == "explanation",
+            )
+            .order_by(Job.created_at.desc())
+        )
+    ).all()
+    for job in previous:
+        if job.config_checksum == checksum and job.status in (*NONTERMINAL, "completed"):
+            return {**experiment_json(experiment, job)["job"], "config": job.effective_config}
+    if len(previous) >= 5:
+        raise DomainError(
+            429,
+            "EXPLANATION_QUOTA",
+            "At most five explanation requests per experiment are supported.",
+        )
+    settings = request.app.state.settings
+    global_count = await session.scalar(
+        select(func.count()).select_from(Job).where(Job.status.in_(NONTERMINAL))
+    )
+    owner_count = await session.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.status.in_(NONTERMINAL), Job.owner_id == user.id)
+    )
+    if global_count >= settings.queue_capacity or owner_count >= settings.user_queue_limit:
+        raise DomainError(429, "QUEUE_FULL", "The queue capacity is reached.")
+    source = await session.get(Job, model.job_id)
+    job = Job(
+        experiment_id=experiment.id,
+        project_id=project_id,
+        owner_id=user.id,
+        status="queued",
+        job_type="explanation",
+        ready_at=await database_now(session),
+        stage="Waiting for an explanation worker",
+        logs=["Explanation queued"],
+        effective_config=configuration,
+        config_checksum=checksum,
+        dataset_version=source.dataset_version,
+        dataset_checksum=source.dataset_checksum,
+        parquet_checksum=source.parquet_checksum,
+        max_attempts=settings.worker_max_attempts,
+    )
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+    return {**experiment_json(experiment, job)["job"], "config": job.effective_config}
+
+
+@router.get(E + "/explanations/{job_id}/result")
+async def read_explanation(
+    project_id: UUID,
+    experiment_id: UUID,
+    job_id: UUID,
+    request: Request,
+    session: Db,
+    user: Actor,
+):
+    experiment = await experiment_for(session, user, project_id, experiment_id)
+    job = await session.scalar(
+        select(Job).where(
+            Job.id == job_id,
+            Job.experiment_id == experiment.id,
+            Job.job_type == "explanation",
+            Job.owner_id == user.id,
+            Job.status == "completed",
+        )
+    )
+    if job is None or job.result is None:
+        raise not_found()
+    import json
+
+    try:
+        artifact = storage(request).directory(job.attempt_id) / "explanation.json"
+        if (
+            artifact.stat().st_size != job.result["artifact_bytes"]
+            or artifact.stat().st_size > 1_000_000
+        ):
+            raise OSError("Invalid explanation size")
+        if await asyncio.to_thread(file_checksum, artifact) != job.result["sha256"]:
+            raise OSError("Invalid explanation checksum")
+        return json.loads(artifact.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise DomainError(
+            503, "EXPLANATION_INTEGRITY", "The explanation artifact failed verification."
+        ) from exc
 
 
 @router.get("/projects/{project_id}/jobs")
@@ -388,10 +590,14 @@ async def delete_experiment(
 ):
     await experiment_for(session, user, project_id, experiment_id)
     experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
-    job = await session.scalar(
-        select(Job).where(Job.experiment_id == experiment.id).with_for_update()
-    )
-    if job is not None:
+    jobs = (
+        await session.scalars(
+            select(Job).where(Job.experiment_id == experiment.id).with_for_update()
+        )
+    ).all()
+    if any(job.status in NONTERMINAL for job in jobs):
+        raise DomainError(409, "TRAINING_BUSY", "Wait for the execution to finish.")
+    for job in jobs:
         if job.status in NONTERMINAL:
             raise DomainError(409, "TRAINING_BUSY", "Wait for the execution to finish.")
         try:

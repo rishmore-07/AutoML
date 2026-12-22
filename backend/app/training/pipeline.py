@@ -12,6 +12,7 @@ from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardSc
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from app.training.contracts import ExperimentConfig
+from app.training.search_space import validate_parameters
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,9 @@ def categorical_strings(frame):
     return values
 
 
-def build_pipeline(config: ExperimentConfig, schema: dict[str, str], algorithm: str) -> Pipeline:
+def build_pipeline(
+    config: ExperimentConfig, schema: dict[str, str], algorithm: str, overrides=None
+) -> Pipeline:
     baseline = algorithm == "baseline"
     spec = REGISTRY.get(algorithm)
     if not baseline and (
@@ -147,6 +150,8 @@ def build_pipeline(config: ExperimentConfig, schema: dict[str, str], algorithm: 
         )
     else:
         parameters = {**spec.parameters, "random_state": config.seed}
+        if overrides is not None:
+            parameters.update(validate_parameters(algorithm, overrides))
         if spec.class_weight:
             parameters["class_weight"] = None if config.class_weight == "none" else "balanced"
         estimator = spec.constructor(**parameters)
