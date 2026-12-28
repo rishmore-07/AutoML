@@ -178,7 +178,7 @@ export function resolveWorkspaceNavItem(
   }
 
   const hasValidProject = projectContext.status === "selected" && projectContext.mode === "demo" && Boolean(demoProject(projectContext.projectId));
-  const liveProject = projectContext.status === "selected" && projectContext.mode === "live" && ["datasets", "experiments"].includes(item.id);
+  const liveProject = projectContext.status === "selected" && projectContext.mode === "live" && ["datasets", "experiments", "assistant"].includes(item.id);
   const href =
     item.implemented && hasValidProject && item.projectSubpath
       ? demoPath(projectContext.projectId!, item.projectSubpath)

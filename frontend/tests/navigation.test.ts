@@ -76,6 +76,8 @@ test("verified live project context enables implemented dataset and experiment m
   const ctx: ProjectContextState = { status: "selected", mode: "live", projectId: "1234", projectName: "Private project" };
   const datasets = WORKSPACE_NAV_ITEMS.find(item => item.id === "datasets")!;
   const experiments = WORKSPACE_NAV_ITEMS.find(item => item.id === "experiments")!;
+  const assistant = WORKSPACE_NAV_ITEMS.find(item => item.id === "assistant")!;
+  assert.equal(resolveWorkspaceNavItem(assistant, "/projects/1234", ctx).href, "/projects/1234/assistant");
   const resolved = resolveWorkspaceNavItem(datasets, "/projects/1234/datasets", ctx);
   assert.equal(resolved.href, "/projects/1234/datasets");
   assert.equal(resolved.active, true);

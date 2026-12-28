@@ -35,6 +35,7 @@ import {
 } from "./contracts";
 import { useResource } from "./use-resource";
 import { useLiveProject } from "./project-context";
+import { LiveAssistant } from "./assistant";
 import { LiveDatasets, LiveDatasetDetail } from "./datasets";
 import { LiveExperiments, LiveExperimentDetail, LiveExplanations } from "./experiments";
 
@@ -461,6 +462,8 @@ export function LiveProjectView({
     );
   const p = project.data;
   const [module, datasetId] = section;
+  if (p.status === "active" && module === "assistant")
+    return <LiveAssistant project={p} key={p.id} />;
   if (p.status === "active" && module === "datasets")
     return datasetId ? (
       <LiveDatasetDetail project={p} datasetId={datasetId} />
