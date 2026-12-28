@@ -20,7 +20,7 @@ Architecture v1.1 and Phase 0.1–0.10 are signed off. Phase 1.1–1.10 (Product
 | Phase 3 | Verified locally (2026-12-22). Authenticated CPU training, bounded resources, private immutable pipelines and held-out evaluation. 138 tests passed, including eight real Chrome tests. |
 | Phase 4 | Verified locally. Durable queue, independent worker, cancellation, recovery, private model persistence, 147 distinct automated and real Chrome tests across verification runs, measured resources and emulated ARM64 compatibility |
 | Phase 4.1 | Research and hosted configuration prepared. Owner deferred actual feasibility to after Phase 9 and before Phase 10 |
-| Phase 5 | Implementation and local verification in progress on `feat/advanced-automl-explainability` |
+| Phase 5 | Local AMD64 milestone complete. Optimised Training, explanations, 158 distinct passing tests and 24 completed comparison runs. [Verification and ARM64 limitations](PHASE5_VERIFICATION.md) |
 | Phases 6–10 | Pending |
 
 ## Workspace and integrity
@@ -253,3 +253,11 @@ The full authenticated benchmark, focused checksum/reload benchmark and private 
 **LOCAL PHASE 4 COMPLETE — CLOUD FEASIBILITY PENDING**
 
 All local acceptance criteria are demonstrated by the implementation, benchmark and verification evidence. Lightweight remains the enabled resource profile. The documented single-host lifetime guard and sampled resource limits determine the supported execution envelope. Phase 4.1 requires authorized OCI capacity and billing verification, native ARM64 execution, hosted Supabase connectivity and identity, persistent private storage, HTTPS, and deployment-specific fault and resource measurements. The owner subsequently deferred that checkpoint to after Phase 9 and before Phase 10. No OCI or Supabase resource was provisioned during this checkpoint.
+
+## Phase 5 local sign-off
+
+The live implementation on `feat/advanced-automl-explainability` adds bounded Optuna search, fold-local preprocessing, persisted trial history, fenced explanation jobs and private permutation and SHAP results. The [verification report](PHASE5_VERIFICATION.md) records the 158 distinct passing tests across runs, six-dataset comparison, cancellation and recovery evidence, resource measurements, and the full-stack restart check. The implementation commits are `4180301`, `e1563e0` and `dfe82b7`. The benchmark harness and design updates are in `865ff09`.
+
+The development stack advanced from `0004_durable_training` to `0005_advanced_automl`. Project, dataset and job counts were 0/0/0 before and after migration. The original PostgreSQL and private artifact volumes retained their creation timestamps and the external database configuration digest matched. PostgreSQL, API and worker were healthy, with successful health, readiness and authenticated identity checks. The deployment-target Next.js build passed with an HTTPS placeholder API origin and local identity disabled after the retry restored access to Google Fonts. The local dashboard returned HTTP 200 at `http://127.0.0.1:3000/dashboard`.
+
+The protected handoff and UI design hashes match the Phase 4 integrity record. The ARM64 image and computational components passed emulated checks. Both emulated full-worker searches timed out. Native ARM64 and hosted CI remain pending. Lightweight is the sole enabled public profile. Phase 4.1 remains deferred until after Phase 9 and before Phase 10. Phase 6 awaits owner approval.
