@@ -76,7 +76,7 @@ Remove-Item Env:NEXT_PUBLIC_API_BASE_URL
 
 ## Phase 3 live experiments
 
-Select a profiled dataset with confirmed task from a private project's Experiments module. Configure the metric, inputs, preprocessing, split, candidate algorithms and budget, review admission, create the draft and start training. The pending request displays persisted stage messages through polling. The leaderboard displays candidate validation metrics and the selected model's separate final held-out evaluation. Refreshing retrieves persisted results. The demo workspace remains isolated and later deployment, AI and explanation modules retain their future-phase status.
+Select a profiled dataset with confirmed task from a private project's Experiments module. Configure the metric, inputs, preprocessing, split, candidate algorithms and budget, review admission, create the draft and start training. The pending request displays persisted stage messages through polling. The leaderboard displays candidate validation metrics and the selected model's separate final held-out evaluation. Refreshing retrieves persisted results. The demo workspace remains isolated.
 
 ## Phase 4 asynchronous jobs
 
@@ -85,3 +85,7 @@ Start training submits an owner-scoped durable job with HTTP 202 and an idempote
 ## Phase 5 live workspace
 
 The private Experiments route provides Quick/Optimised training strategy, search sampler, trial and fold configuration, admission, durable progress, a trial table and chart, and separate selection and held-out evaluation metrics. Completed model pages and the linked project Explainability route provide on-demand model selection, method and resource controls, global importance and individual SHAP contributions when supported. Demo fixtures retain the separate demo namespace.
+
+## Phase 6 live assistant
+
+Open AI Data Scientist from an authenticated project. Create a conversation, choose a profiled dataset, then ask for analysis or a training plan. Inspect evidence, review the proposal and approve, reject or adjust the budget. The job link opens the experiment, and the assistant polls its persisted status. Refresh retrieves the stored history and pending approvals. Choose Manual experiments for direct configuration. [Assistant design](../docs/AI_AGENT_DESIGN.md)

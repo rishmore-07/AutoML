@@ -55,3 +55,7 @@ The suite includes deterministic and stratified partition checks, invalid config
 ## Phase 5 verification
 
 The regular backend test suite includes actual supervised Optuna classification/regression, fold isolation, bounded parameter validation, permutation and SHAP generation and tampered-model rejection. The disposable PostgreSQL suite covers migration preservation, trial reservation and stale-fence rejection with a retry, owner-scoped explanations, cache reuse, artifact tampering and active-trial cancellation. The Chrome workflow covers persisted trial history, selection, private global importance and individual SHAP results. See PROJECT_STATUS for actual results, including any remaining verification gaps.
+
+## Phase 6 verification
+
+Use `./scripts/verify.ps1 -Browser -ReuseFrontendInstall` for the unified checks. Use `-Suite Postgres -PostgresTestFilter agent` for transactional and fault tests. The deterministic provider and synthetic data run offline. Mock HTTP transports cover Gemini response validation and failure handling. Chrome exercises real private projects and restarts the isolated API with an outstanding approval. [Verification](PHASE6_VERIFICATION.md)

@@ -33,3 +33,7 @@ Owner instruction dated 2026-12-17 approved Architecture v1.1 and the OCI prefer
 - Keep explanation jobs on the existing single-slot durable queue. Publish private, bounded, checksummed JSON. The same model and configuration may reuse a completed or active explanation.
 - Restrict SHAP to verified tree and linear model output semantics. Use sampled permutation importance for the broader supported model family.
 - Owner deferred actual Oracle feasibility to after Phase 9 and before Phase 10. Local development and Docker portability remain independent of hosted resources.
+
+## Phase 6 implementation decisions
+
+Use LangGraph for explicit intent routing and a pure approval interrupt. Store its checkpoint with the PostgreSQL approval to avoid a new service. Use a deterministic default and opt-in Gemini REST routing. Render scientific facts locally and reuse the existing queue and resource admission. Hosted feasibility stays deferred. [Assistant design](AI_AGENT_DESIGN.md)

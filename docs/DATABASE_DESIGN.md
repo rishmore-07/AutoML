@@ -57,3 +57,7 @@ States are queued → claimed → running → completed/failed/timed_out. Queued
 ## Phase 5 incremental migration
 
 Revision `0005_advanced_automl` adds the bounded `jobs.trial_history` JSONB array, a job-type check and a partial unique experiment index for training jobs. Explanation jobs use the existing job and attempt entities. The array is bounded by immutable trial budget, and each reservation/update holds the current attempt fence and row lock. Model config and the selected trial, folds, objective and library versions are persisted with results. Explanation artifacts use the published attempt UUID, checked size and SHA-256 in `jobs.result`, and the immutable model reference in `effective_config`. Existing training rows acquire an empty array. Downgrade is supported before Phase 5 history exists and refuses to discard persisted trial or explanation records.
+
+## Phase 6 migration
+
+Revision `0006_agentic_ai` adds `studio.conversations`, `studio.agent_turns` and `studio.action_approvals`. A turn combines the user and assistant messages with evidence, tool timings, context references, provider counts and request ID. The unique conversation and client ID pair supports replay. Approval records bind scoped identifiers, action and digest to JSONB payload, admission and checkpoint, plus expiry, decision actor and job reference. Project deletion cascades through history. Downgrade refuses to discard existing conversations. [Assistant design](AI_AGENT_DESIGN.md)

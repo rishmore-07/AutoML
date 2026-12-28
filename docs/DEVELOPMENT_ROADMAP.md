@@ -8,7 +8,7 @@
 | 3 | Working classification and regression pipelines, correct evaluation and reloadable artifacts |
 | 4 | PostgreSQL queue, durable worker, cancellation and recovery, visible run history. Optional MLflow export after resource verification |
 | 5 | Bounded Optuna, permutation importance, SHAP and reproducible comparisons |
-| 6 | LangGraph assistant with typed tools and persisted approvals |
+| 6 | LangGraph assistant with typed tools and persisted approvals. [Verification](PHASE6_VERIFICATION.md) |
 | 7 | Shared authenticated inference and model promotion approval for external clients |
 | 8 | In-app service and drift monitoring |
 | 9 | Security hardening, cross-user denial, overload and recovery checks |

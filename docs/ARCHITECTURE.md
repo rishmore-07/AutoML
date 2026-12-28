@@ -38,3 +38,7 @@ Next.js submits admitted immutable experiments to FastAPI, which returns a durab
 ## Phase 5 extension
 
 The worker selects Quick Training or an isolated Optimised Training child. Optuna and SHAP imports occur only in relevant child stages. Trial observations cross a bounded attempt-specific atomic progress file and receive a PostgreSQL acknowledgement before computation proceeds. Explanation jobs share the same single-slot queue, lease, cancellation and private storage. The authenticated API manages experiment and explanation metadata and verifies explanation artifact integrity on retrieval. [ML engine](ML_ENGINE_DESIGN.md), [API](API_SPECIFICATION.md).
+
+## Phase 6 assistant
+
+The API hosts a bounded LangGraph router and deterministic retrieval services. A project-scoped conversation stores a user question and grounded response per turn. A separate interrupt graph persists the approval checkpoint in PostgreSQL. Approved requests share the existing transaction, admission, idempotency and worker paths. [Assistant design](AI_AGENT_DESIGN.md)

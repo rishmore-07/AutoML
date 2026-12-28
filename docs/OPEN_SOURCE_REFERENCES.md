@@ -18,3 +18,8 @@ Resolve source branches to the version and commit used in any later benchmark. R
 - [Optuna documentation](https://optuna.readthedocs.io/en/stable/) describes seeded samplers, study objectives and intermediate pruning. Optuna is used only within supervised optimised worker stages.
 - [SHAP LinearExplainer](https://shap.readthedocs.io/en/stable/generated/shap.LinearExplainer.html) and [TreeExplainer](https://shap.readthedocs.io/en/stable/generated/shap.TreeExplainer.html) document the supported explanation approaches and output interpretation.
 - [FLAML AutoML reference](https://microsoft.github.io/FLAML/docs/reference/automl/automl/) describes bounded native search. FLAML is isolated in a separate comparator image with no production runtime dependency.
+
+## Phase 6 references
+
+- [LangGraph interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) documents the interrupt and resume protocol.
+- [Gemini structured output](https://ai.google.dev/gemini-api/docs/structured-output) describes the intent schema. [Model](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) describe availability and changing quotas.

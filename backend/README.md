@@ -161,3 +161,9 @@ Local Compose requires `POSTGRES_DB` (defaults to `automl_studio`) and independe
 ## Advanced training and explanation
 
 The API accepts `strategy=optimised` for a bounded Optuna search with `trial_budget` 1–5, `cv_folds` 2–3 and a `sampler` of random or tpe. Quick Training is the default. Use the existing app/worker Compose services and apply Alembic revision `0005_advanced_automl`. The explanation endpoint submits private permutation or supported SHAP work to the same queue. The new `requirements-build.txt` pins the compatible installer version for both Docker targets. No environment variable or external API key is added for Phase 5. See [ML engine design](../docs/ML_ENGINE_DESIGN.md) and [API](../docs/API_SPECIFICATION.md).
+
+## Phase 6 AI Data Scientist
+
+Apply revision `0006_agentic_ai` using `./scripts/dev.ps1 -Action Start` from the repository root. The agent dependency lock is `requirements-agent.txt`. The default provider is deterministic. Local Compose reads `STUDIO_AI_ENABLED`, `STUDIO_AI_PROVIDER`, `STUDIO_AI_MODEL` and `STUDIO_GEMINI_API_KEY` from `%LOCALAPPDATA%\AutoMLStudio\database.env`. The equivalent API environment names omit `STUDIO_`. The model defaults to `gemini-3.1-flash-lite`. Choose `disabled` to disable assistant actions. A missing Gemini key uses deterministic analysis.
+
+Additional API settings are `AI_MAX_INPUT_TOKENS`, `AI_MAX_OUTPUT_TOKENS`, `AI_MAX_LLM_CALLS`, `AI_MAX_TOOL_CALLS`, `AI_MAX_GRAPH_STEPS`, `AI_REQUEST_TIMEOUT_SECONDS`, `AI_MAX_CONCURRENT_REQUESTS`, `AI_DAILY_REQUEST_LIMIT`, `AI_GLOBAL_PROVIDER_LIMIT`, `AI_RETRY_LIMIT`, `AI_APPROVAL_TTL_SECONDS` and `AI_MAX_CONTEXT_MESSAGES`. Transient retry defaults to zero. [Limits](../docs/RESOURCE_MANAGEMENT.md) and [API](../docs/API_SPECIFICATION.md)

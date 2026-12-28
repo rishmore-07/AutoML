@@ -18,3 +18,7 @@ AutoML Studio helps developers, students and small teams build, explain, deploy 
 Public release requires auth, resource isolation and quotas, private storage, HTTPS, recoverable state and measured capacity. The [benchmark profiles](RESOURCE_MANAGEMENT.md) are test targets. Standard and Large remain private until benchmarks pass and publication is approved.
 
 MVP scope is CPU-only tabular ML. Defer deep learning, GPU and VRAM requirements, distributed training, images and NLP, Kubernetes, and unattended promotion. [Architecture](ARCHITECTURE.md)
+
+## Phase 6 private projects
+
+The AI Data Scientist lets an authenticated user select a profiled dataset, review evidence and propose a bounded experiment. Approve, reject or revise the proposal. The conversation links to durable jobs and verified results. Manual Experiments stays available during provider outages. [Assistant design](AI_AGENT_DESIGN.md)

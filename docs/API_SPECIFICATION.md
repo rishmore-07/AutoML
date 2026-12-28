@@ -87,3 +87,21 @@ Clients poll authenticated endpoints about every 1.5–2 seconds, slowing after 
 ## Phase 5 authenticated endpoints
 
 Existing experiment admission/creation accepts `strategy` (`quick` or `optimised`), `sampler` (`random` or `tpe`), `trial_budget` (1–5) and `cv_folds` (2–3). Defaults preserve legacy Quick Training. Existing start, job-read and cancellation apply the same durable queue. `GET /projects/{project_id}/experiments/{experiment_id}/trials` returns at most five observations and the budget. Append `/{number}` for one trial. `GET` and `POST /projects/{project_id}/experiments/{experiment_id}/explanations` list and submit bounded explanation jobs, with model UUID, method, sample/background sizes, seed and budget. POST returns 202, identical completed or active configurations are reused, and supported method/dimension/queue checks apply. `GET .../explanations/{job_id}/result` reads a completed artifact after checksum and size validation. The generic job endpoint and cancel endpoint support both job types. Ownership checks cover experiment, model, job and artifact metadata; no arbitrary paths or model uploads are accepted.
+
+## Phase 6 assistant
+
+All routes require authenticated project ownership. Prefix `/api/v1/projects/{project_id}/assistant`. The conversation prefix below is `/conversations/{conversation_id}`.
+
+| Method and suffix | Operation |
+|---|---|
+| GET /status | Provider availability, ready datasets and experiment selectors |
+| GET, POST /conversations | List or create a titled conversation |
+| GET /conversations/{conversation_id} | Read conversation metadata |
+| GET, POST /messages under conversation | Paginated turns or submit text with optional client, dataset and experiment UUIDs |
+| GET /runs/{turn_id} under conversation | Turn status, evidence, tool timings and approvals |
+| GET /approvals under conversation | Pending decisions |
+| GET /approvals/{id} under conversation | Proposal or stored outcome |
+| PATCH /approvals/{id} under conversation | Replace training configuration using the current digest |
+| POST /approvals/{id}/approve or /reject under conversation | Submit the exact approval digest |
+
+Message text is limited to 1,600 characters. History defaults to 20 items with a maximum of 25. Use `offset` for older pages. Repeat a submission with the same client ID and body to retrieve the same turn. Use the approval response's job ID with the existing job endpoint. Foreign references return 404, expired or superseded decisions return 409 and admission failures return 422 or 429.

@@ -132,3 +132,7 @@ docker run --rm --network none --memory 512m --cpus 1.5 -e OPENBLAS_NUM_THREADS=
 ```
 
 For the authenticated API, worker latency and persistent restart evidence, run `scripts/benchmark-durable.ps1 -Advanced` using its uniquely named disposable Compose project. For private optimised scaling, run `python -m tests.benchmark_scaling --optimised` in the locked test image with the same container envelope.
+
+## Phase 6 evaluation
+
+The deterministic routing fixtures label 20 prompts before execution. The PostgreSQL assistant tests verify numbers against stored profiles and actual models, check action permissions and compare job IDs across concurrent requests. Timings use a monotonic clock around the ASGI client. Storage uses PostgreSQL row sizes for the test conversation. Provider mocks test protocol behavior only. A direct live LLM comparison requires an authorised key and matched synthetic tasks. [Results](PHASE6_VERIFICATION.md)

@@ -28,3 +28,38 @@ Phase 4 reuses all pinned Python and frontend packages. PostgreSQL, Linux proces
 Optuna 5.1.0 and SHAP 0.54.1 declare MIT licenses, as do Colorlog 6.12.0, PyYAML 6.0.5 and Slicer 0.0.8. Packaging 26.4 declares Apache-2.0 OR BSD-2-Clause. tqdm 4.70.2 declares MPL-2.0 AND MIT. The isolated benchmark image uses FLAML 2.8.0 and LightGBM 4.7.0 (MIT), XGBoost CPU 2.1.4 (Apache-2.0) and Debian libgomp1 14.2.0-19. Retain wheel and operating-system distribution notices, applicable source obligations and the final release SBOM. [Slicer](https://pypi.org/project/slicer/0.0.8/), [LightGBM](https://github.com/lightgbm-org/LightGBM/blob/main/LICENSE), [FLAML notices](https://github.com/microsoft/FLAML/blob/main/NOTICE.md).
 
 The installer lock pins pip 26.3.1 (MIT with bundled dependency notices), addressing advisory findings for the base image's previous installer.
+
+## Phase 6 locked additions
+
+The backend agent lock includes the following wheel metadata. Preserve applicable notices for distribution. Gemini is an optional external service reached through HTTPX.
+
+| Package | Version | Declared licence |
+|---|---|---|
+| langgraph | 1.3.6 | MIT |
+| langchain-core | 1.9.7 | MIT |
+| langgraph-checkpoint | 4.4.2 | MIT |
+| langgraph-prebuilt | 1.2.0 | MIT |
+| langgraph-sdk | 0.4.17 | MIT |
+| langsmith | 0.18.3 | MIT |
+| distro | 1.9.0 | Apache License, Version 2.0 |
+| httpx2 | 2.18.2 | BSD-3-Clause |
+| httpcore2 | 2.18.2 | BSD-3-Clause |
+| uuid_utils | 1.3.0 | BSD-3-Clause |
+| certifi | 2026.11.20 | MPL-2.0 |
+| httpx | 0.29.0 | BSD-3-Clause |
+| httpcore | 1.0.9 | BSD-3-Clause |
+| jsonpatch | 1.49 | BSD-3-Clause |
+| jsonpointer | 3.13 | BSD-3-Clause |
+| langchain-protocol | 0.0.22 | MIT |
+| meteorjson | 3.13.0 | MPL-2.0 AND (Apache-2.0 OR MIT) |
+| ormsgpack | 1.13.1 | Apache-2.0 OR MIT |
+| requests | 2.34.2 | Apache-2.0 |
+| charset-normalizer | 3.5.3 | MIT |
+| urllib3 | 2.8.1 | MIT |
+| requests-toolbelt | 1.0.0 | Apache 2.0 |
+| tenacity | 9.2.1 | Apache-2.0 |
+| truststore | 0.10.5 | MIT |
+| websockets | 17.4 | BSD-3-Clause |
+| xxhash | 4.1.0 | BSD-2-Clause |
+| zstandard | 0.26.0 | BSD-3-Clause |
+| sniffio | 1.3.1 | MIT OR Apache-2.0 |
