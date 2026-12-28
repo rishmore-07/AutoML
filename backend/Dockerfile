@@ -14,6 +14,9 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r
 COPY requirements-build.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-build.txt \
     && python -m pip check
+COPY requirements-agent.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-agent.txt \
+    && python -m pip check
 COPY app/ ./app/
 COPY tests/ ./tests/
 COPY alembic.ini ./
@@ -29,6 +32,9 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r
     && python -m pip check
 COPY requirements-build.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-build.txt \
+    && python -m pip check
+COPY requirements-agent.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements-agent.txt \
     && python -m pip check
 COPY app/ ./app/
 COPY alembic.ini ./

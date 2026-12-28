@@ -4,6 +4,7 @@
 !requirements.txt
 !requirements-dev.txt
 !requirements-build.txt
+!requirements-agent.txt
 !pyproject.toml
 !alembic.ini
 !alembic/

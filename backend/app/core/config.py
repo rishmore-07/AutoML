@@ -125,6 +125,22 @@ class Settings(DatabaseSettings):
     worker_retry_seconds: int = Field(default=2, ge=1, le=30)
     worker_rss_mb: int = Field(default=340, ge=128, le=340)
     worker_scratch_mb: int = Field(default=64, ge=32, le=64)
+    ai_enabled: bool = True
+    ai_provider: Literal["disabled", "deterministic", "gemini"] = "deterministic"
+    ai_model: str = Field(default="gemini-3.1-flash-lite", pattern=r"^gemini-[a-z0-9.-]{2,60}$")
+    gemini_api_key: SecretStr | None = None
+    ai_max_input_tokens: int = Field(default=2048, ge=512, le=4096)
+    ai_max_output_tokens: int = Field(default=128, ge=32, le=256)
+    ai_max_llm_calls: int = Field(default=1, ge=1, le=2)
+    ai_max_tool_calls: int = Field(default=6, ge=1, le=10)
+    ai_max_graph_steps: int = Field(default=8, ge=5, le=12)
+    ai_request_timeout_seconds: float = Field(default=15, ge=1, le=30)
+    ai_max_concurrent_requests: int = Field(default=2, ge=1, le=4)
+    ai_daily_request_limit: int = Field(default=30, ge=1, le=100)
+    ai_global_provider_limit: int = Field(default=100, ge=1, le=500)
+    ai_retry_limit: int = Field(default=0, ge=0, le=1)
+    ai_approval_ttl_seconds: int = Field(default=900, ge=30, le=3600)
+    ai_max_context_messages: int = Field(default=6, ge=1, le=10)
 
     @model_validator(mode="after")
     def validate_queue_settings(self) -> Self:

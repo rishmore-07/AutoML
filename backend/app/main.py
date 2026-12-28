@@ -63,6 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = settings
     application.state.token_verifier = TokenVerifier(settings)
     application.state.dataset_slot = asyncio.Semaphore(1)
+    application.state.agent_slots = asyncio.Semaphore(settings.ai_max_concurrent_requests)
     application.state.ready = False
     application.state.session_factory = None
     application.state.database_readiness = None
