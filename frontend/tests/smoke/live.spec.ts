@@ -874,3 +874,117 @@ test("optimised training and private model explanations", async ({page, request}
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await screenshot(page, "phase5-mobile-explanation");
 });
+
+
+
+test("AI Data Scientist restores approval and executes a grounded workflow", async ({page, request}) => {
+  test.setTimeout(200_000);
+  const api="http://127.0.0.1:18000/api/v1";
+  const headers={Authorization:"Bearer "+issueLocalToken("alice")};
+  const project=await request.post(api+"/projects",{headers,data:{name:"Assistant verification"}});
+  expect(project.status()).toBe(201);
+  const base="/projects/"+(await project.json()).id;
+  const rows=["feature,category,target",...Array.from({length:150},(_,i)=>[i%15,"g-"+(i%3),2*(i%15)+5].join(","))].join("\n");
+  const uploaded=await request.post(api+base+"/datasets/upload?filename=assistant.csv",{headers,data:Buffer.from(rows)});
+  expect(uploaded.status()).toBe(201);
+  const id=(await uploaded.json()).id;
+  const dataset=api+base+"/datasets/"+id;
+  expect((await request.post(dataset+"/profile",{headers})).status()).toBe(200);
+  expect((await request.patch(dataset+"/target",{headers,data:{column:"target",task:"regression"}})).status()).toBe(200);
+  await page.setViewportSize({width:1440,height:940});
+  await page.goto(base+"/assistant");
+  await signIn(page,"alice");
+  await page.getByLabel("Conversation title").fill("Regression analysis");
+  await page.getByRole("button",{name:"Create conversation"}).click();
+  await page.getByLabel("Dataset",{exact:true}).selectOption(id);
+  await expect(page.getByLabel("Ask the data scientist")).toBeVisible();
+  const main=page.getByRole("main");
+  const answer=main.locator("article").first();
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  const ask=async (text:string,expected:RegExp)=>{
+    const input = page.getByLabel("Ask the data scientist");
+    await input.fill(text);
+    await expect(input).toHaveValue(text);
+    await expect(button("Send")).toBeEnabled();
+    const response = page.waitForResponse(r=>r.url().endsWith("/messages") && r.request().method()==="POST");
+    await button("Send").click();
+    expect((await response).status()).toBe(200);
+    await expect(input).toHaveValue("");
+    await expect(answer).toContainText(expected,{timeout:30000});
+  };
+  await screenshot(page,"phase6-workspace",main);
+  await ask("Analyse my dataset",/150 rows and 3 columns/);
+  await answer.getByText(/Dataset profile · assistant.csv/).click();
+  await expect(answer.getByRole("link",{name:"Open source record"})).toHaveAttribute("href",base+"/datasets/"+id);
+  await screenshot(page,"phase6-analysis",answer);
+  await ask("Which metric should I use?",/consider rmse/);
+  await screenshot(page,"phase6-metric",answer);
+  await ask("Train ridge for 60 seconds",/Create experiment and queue training/);
+  await screenshot(page,"phase6-proposal",answer);
+  await button("Reject").click();
+  await expect(answer).toContainText("rejected");
+  await ask("Train ridge and decision tree for 90 seconds",/Create experiment and queue training/);
+  await button("Modify").click();
+  await page.getByLabel("Time in seconds").fill("80");
+  await button("Review updated proposal").click();
+  await expect(answer).toContainText("superseded");
+  await expect(button("Approve")).toBeVisible();
+  await page.reload();
+  await expect(button("Approve")).toBeVisible({timeout:30000});
+  execFileSync("docker",[...composeArgs(),"restart","api"],{cwd:resolve(process.cwd(),".."),timeout:40000});
+  await expect.poll(async()=>{try{return (await request.get("http://127.0.0.1:18000/health")).status();}catch{return 0;}},{timeout:30000}).toBe(200);
+  await page.reload();
+  await expect(button("Approve")).toBeVisible({timeout:30000});
+  await screenshot(page,"phase6-approval",answer.locator("section").last());
+  await button("Approve").click();
+  const link=answer.getByRole("link",{name:/Job /});
+  await expect(link).toBeVisible({timeout:30000});
+  await screenshot(page,"phase6-submission",answer);
+  await expect(link).toContainText("completed",{timeout:90000});
+  await screenshot(page,"phase6-job",answer);
+  await ask("Show results",/Held-out test/);
+  await ask("Compare models",/Compare scores only/);
+  await screenshot(page,"phase6-comparison",answer);
+  await ask("Explain feature importance",/Queue private explanation/);
+  await button("Approve").click();
+  await expect(link).toContainText("completed",{timeout:90000});
+  await ask("Explain feature importance",/Leading features/);
+  await screenshot(page,"phase6-explanation",answer);
+  await page.reload();
+  await expect(answer).toContainText("Leading features");
+  await screenshot(page,"phase6-history",main);
+  await page.setViewportSize({width:390,height:844});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await screenshot(page,"phase6-mobile",main);
+  const bob={Authorization:"Bearer "+issueLocalToken("bob")};
+  expect((await request.get(api+base+"/assistant/conversations",{headers:bob})).status()).toBe(404);
+});
+
+
+
+test("AI Data Scientist offers manual fallback with missing key and disabled provider", async ({page, request}) => {
+  test.setTimeout(180000);
+  const headers={Authorization:"Bearer "+issueLocalToken("alice")};
+  const api="http://127.0.0.1:18000/api/v1";
+  const project=await request.post(api+"/projects",{headers,data:{name:"Local fallback"}});
+  expect(project.status()).toBe(201);
+  const base="/projects/"+(await project.json()).id;
+  await page.goto(base+"/assistant");
+  await signIn(page,"alice");
+  const setMode=(provider:string)=>{
+    const override="services:\n  api:\n    environment:\n      AI_PROVIDER: "+provider+"\n      GEMINI_API_KEY: \"\"\n";
+    execFileSync("docker",[...composeArgs(),"-f","-","up","-d","--force-recreate","--no-deps","--wait","--wait-timeout","45","api"],{cwd:resolve(process.cwd(),".."),input:override,timeout:60000});
+  };
+  try {
+    setMode("gemini");
+    await page.reload();
+    await expect(page.getByText(/Gemini is unavailable/)).toBeVisible({timeout:30000});
+    await screenshot(page,"phase6-unavailable",page.getByRole("main"));
+    setMode("disabled");
+    await page.reload();
+    await expect(page.getByText(/Assistant actions are disabled/)).toBeVisible({timeout:30000});
+    await screenshot(page,"phase6-disabled",page.getByRole("main"));
+    await page.getByRole("link",{name:"Manual experiments"}).click();
+    await expect(page).toHaveURL(new RegExp(base+"/experiments"));
+  } finally {setMode("deterministic");}
+});
