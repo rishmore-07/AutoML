@@ -159,6 +159,12 @@ async def admission(
 
 @router.post(P, status_code=201)
 async def create_experiment(project_id: UUID, body: ExperimentConfig, session: Db, user: Actor):
+    experiment = await create_draft(project_id, body, session, user)
+    await session.commit()
+    return experiment_json(experiment)
+
+
+async def create_draft(project_id, body, session, user):
     await lock_user(session, user)
     dataset, decision = await validate_dataset(session, user, project_id, body, lock=True)
     if decision.decision not in {"accepted", "accepted_with_warnings"}:
@@ -194,9 +200,9 @@ async def create_experiment(project_id: UUID, body: ExperimentConfig, session: D
         },
     )
     session.add(experiment)
-    await session.commit()
+    await session.flush()
     await session.refresh(experiment)
-    return experiment_json(experiment)
+    return experiment
 
 
 @router.get(P)
@@ -277,6 +283,14 @@ async def start_experiment(
         default=None, alias="Idempotency-Key", min_length=1, max_length=128
     ),
 ):
+    result = await enqueue_training(
+        project_id, experiment_id, request, session, user, idempotency_key
+    )
+    await session.commit()
+    return result
+
+
+async def enqueue_training(project_id, experiment_id, request, session, user, idempotency_key=None):
     await queue_lock(session)
     experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
     key = idempotency_key or str(experiment_id)
@@ -306,7 +320,7 @@ async def start_experiment(
             if existing.idempotency_key is None:
                 # A migrated Phase 3 record did not have an idempotency key.
                 existing.idempotency_key = key
-                await session.commit()
+                await session.flush()
         return await details(session, experiment)
     settings = request.app.state.settings
     config = ExperimentConfig.model_validate(experiment.config)
@@ -368,10 +382,10 @@ async def start_experiment(
         max_attempts=settings.worker_max_attempts,
     )
     session.add(job)
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     logger.info(
-        "training.queued",
+        "training.staged",
         extra={
             "request_id": request.state.request_id,
             "job_id": str(job.id),
@@ -430,6 +444,12 @@ async def request_explanation(
     session: Db,
     user: Actor,
 ):
+    result = await enqueue_explanation(project_id, experiment_id, body, request, session, user)
+    await session.commit()
+    return result
+
+
+async def enqueue_explanation(project_id, experiment_id, body, request, session, user):
     await queue_lock(session)
     experiment = await experiment_for(session, user, project_id, experiment_id, lock=True)
     model = await session.scalar(
@@ -523,7 +543,7 @@ async def request_explanation(
         max_attempts=settings.worker_max_attempts,
     )
     session.add(job)
-    await session.commit()
+    await session.flush()
     await session.refresh(job)
     return {**experiment_json(experiment, job)["job"], "config": job.effective_config}
 
